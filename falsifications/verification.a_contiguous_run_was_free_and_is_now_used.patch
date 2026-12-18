@@ -1,0 +1,22 @@
+Falsifies `page_frames::verification::a_contiguous_run_was_free_and_is_now_used`.
+
+The defect: `alloc_contiguous` marks `count - 1` frames used, leaving the last frame of the run
+free. It reads as an off-by-one on an inclusive range, and the counter still says `count`.
+
+Expected to fail: the harness's `assert!(allocator.is_index_used(j), "a frame of the run was left free")`. In the
+kernel the last frame of a DMA ring would be handed to the next caller while the device writes it.
+
+Region: 1 src/lib.rs PageFrameAllocator::alloc_contiguous sha256:38d6df25d141720ae40100a9085d8ffc542de17f3c0462c7029de4bed9f81de6
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -302,7 +302,7 @@
+ 
+             run += 1;
+             if run == count {
+-                for j in run_start..run_start + count {
++                for j in run_start..run_start + count - 1 {
+                     self.set(j, true);
+                 }
+                 self.used += count;

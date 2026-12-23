@@ -30,4 +30,21 @@ What a run is:
    spelling checks skip `docs/stranger-test-runs/`; a report kept unchanged is not written to pass
    them.
 
-Last run: none
+Last run: 2026-12-23
+
+Result of that run: the stranger built the crate, passed its tests and all ten Kani harnesses,
+turned all ten falsification patches red, and checked the minimum Rust version, after installing a
+Rust toolchain and a C toolchain that the README did not name and adding the bare-metal targets to
+the 1.87 toolchain. It reported 18 findings: statements the README or source comments get wrong,
+one code behavior that contradicts the README's ownership rule, and gaps in the instructions on a
+clean Ubuntu host. The report is [the 2026-12-23 stranger run](stranger-test-runs/2026-12-23.md).
+Findings with their own issues are
+[#6](https://github.com/partsfoundry/page_frames/issues/6) (finding 1, `free` accepts a frame that
+was never declared RAM or was reserved) and
+[#7](https://github.com/partsfoundry/page_frames/issues/7) (finding 4, the aligned allocation proof
+covers alignments of 1, 2, 4 and 8 frames and one fixed base). Pull request #4 fixes the README gaps
+from findings 1 to 15 and the `SECURITY.md` wording from findings 5 and 7; finding 18 is
+[#3](https://github.com/partsfoundry/page_frames/issues/3), which this pull request also fixes.
+The small findings not fixed here sit on
+[Cleanup: small findings](https://github.com/partsfoundry/page_frames/issues/8): finding 16's
+internal naming notes in `src/lib.rs` and finding 17's `CONTRIBUTING.md` references.

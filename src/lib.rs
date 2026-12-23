@@ -9,6 +9,13 @@
 //! update. The page frame this crate hands out is also what a kernel names its capability for a
 //! page of memory. This crate is the physical-page allocator that backs those page
 //! frames.
+//!
+//! The allocator owns every frame inside its span, and its bitmap records one bit per frame, used
+//! or free, not how a frame became used. A frame an allocation returned reads used, and so does a
+//! frame `new` left used because no `mark_free` named it RAM and a frame `mark_used` reserved.
+//! [`PageFrameAllocator::free`] and [`PageFrameAllocator::free_contiguous`] check only that a
+//! frame or run lies inside the span and is marked used, so a caller must free only frames an
+//! allocation returned.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -47,8 +54,10 @@ impl PageFrame {
     ///
     /// Naming a frame is not the same as owning it. This type carries one invariant
     /// (the address is frame-aligned) and no claim about who the frame belongs to.
-    /// Ownership lives entirely in the allocator's bitmap, which is where it can
-    /// actually be checked.
+    /// A frame the allocator owns lies inside its span; the caller owns a frame from the
+    /// moment an allocation returns it until it is freed. The bitmap records one bit per
+    /// frame, used or free, and not whether an allocation returned the frame, so a caller
+    /// must free only frames an allocation returned.
     ///
     /// # Panics
     /// If `physical_address` is not frame-aligned.
@@ -112,10 +121,10 @@ impl Stats {
 
 /// One bit per frame. `1` means used.
 ///
-/// **Everything starts used**: a frame is handed out only after someone has said its range is real
-/// RAM, so an unknown address (a memory-mapped input and output (MMIO) hole) is never allocated.
-/// A frame claimed free by mistake is memory some other owner holds, so the allocator trusts
-/// nothing it was not told.
+/// **Everything starts used**: a frame becomes allocatable after [`mark_free`](Self::mark_free)
+/// names its range as RAM, so an unknown address (a memory-mapped input and output (MMIO) hole) is
+/// not allocated while the caller frees only frames an allocation returned. A frame claimed free by
+/// mistake is memory some other owner holds, and the allocator cannot detect that mistake.
 ///
 /// # Examples
 ///
@@ -130,7 +139,7 @@ impl Stats {
 /// let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
 /// let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
 ///
-/// // Nothing is free until someone says so: an allocator starts owning nothing.
+/// // Nothing is free until someone says so: every frame starts used.
 /// assert_eq!(allocator.stats().free_frames(), 0);
 ///
 /// allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES);        // all of it is real RAM
@@ -396,10 +405,22 @@ impl<'a> PageFrameAllocator<'a> {
 
     /// Return a frame to the pool.
     ///
+    /// The allocator owns every frame inside its span. A caller owns a frame only once an
+    /// allocation ([`alloc`](Self::alloc), [`alloc_contiguous`](Self::alloc_contiguous) or
+    /// [`alloc_contiguous_aligned`](Self::alloc_contiguous_aligned)) has returned it, and must
+    /// free only frames an allocation returned, once each. The bitmap records one bit per frame,
+    /// used or free, and not how a frame became used, so `free` cannot tell an allocated frame
+    /// from one [`mark_used`](Self::mark_used) reserved or [`new`](Self::new) left used; freeing
+    /// either marks it free.
+    ///
+    /// The frames of a contiguous run may be freed one at a time with `free`, each once, instead of
+    /// together with [`free_contiguous`](Self::free_contiguous).
+    ///
     /// # Panics
-    /// On a double free, and on a frame we never owned. Both are kernel bugs, and a
-    /// kernel that keeps running after one is a kernel that corrupts memory somewhere
-    /// far away and blames innocent code. Fail loudly and immediately.
+    /// On a frame outside the allocator's span, which the allocator does not own, and on a frame
+    /// that is already free (a double free). Both are kernel bugs, and a kernel that keeps
+    /// running after one is a kernel that corrupts memory somewhere far away and blames innocent
+    /// code. Fail loudly and immediately.
     pub fn free(&mut self, frame: PageFrame) {
         let i = self.index_of(frame).expect("freeing a frame we do not own");
         assert!(
@@ -413,15 +434,25 @@ impl<'a> PageFrameAllocator<'a> {
         self.hint = self.hint.min(i);
     }
 
-    /// Return `count` frames from `first`, the run an [`alloc_contiguous`](Self::alloc_contiguous)
-    /// of `count` handed out. A `count` of zero frees nothing.
+    /// Return `count` frames from `first`, a run that [`alloc_contiguous`](Self::alloc_contiguous)
+    /// or [`alloc_contiguous_aligned`](Self::alloc_contiguous_aligned) of the same `count`
+    /// returned. A `count` of zero frees nothing.
     ///
     /// Every frame of the run is checked before any is freed, so a bad call panics with the
     /// bitmap unchanged.
     ///
+    /// A caller owns a run only once an allocation has returned it and must free only runs an
+    /// allocation returned, with the same `count`. Like [`free`](Self::free), `free_contiguous`
+    /// checks only that the run lies inside the allocator's span and that every frame of it is
+    /// marked used. The bitmap records one bit per frame, used or free, and not how a frame
+    /// became used, so it cannot tell a run an allocation returned from frames
+    /// [`mark_used`](Self::mark_used) reserved or [`new`](Self::new) left used; freeing such a
+    /// run marks it free.
+    ///
     /// # Panics
-    /// When the run reaches past the frames the allocator owns, and when any frame of it is
-    /// already free. Both are the same kernel bugs [`free`](Self::free) refuses.
+    /// When `first` is outside the allocator's span (a frame the allocator does not own), when
+    /// the run reaches past the frames the allocator owns, and when any frame of it is already
+    /// free. All are the same kernel bugs [`free`](Self::free) refuses.
     ///
     /// Name: provisional, minted 2026-11-22 (UTC) by lane 1103-finish-review. The partner of
     /// `alloc_contiguous`, as `free` is of `alloc`.
@@ -448,7 +479,9 @@ impl<'a> PageFrameAllocator<'a> {
         self.hint = self.hint.min(start);
     }
 
-    /// Is this frame currently allocated? Test-support, and useful in assertions.
+    /// Is this frame marked used? `None` for a frame outside the allocator's span. A used frame is
+    /// one an allocation returned, one [`mark_used`](Self::mark_used) reserved or one
+    /// [`new`](Self::new) left used. Test-support, and useful in assertions.
     #[must_use]
     pub fn is_used(&self, frame: PageFrame) -> Option<bool> {
         Some(self.is_index_used(self.index_of(frame)?))

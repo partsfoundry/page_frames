@@ -158,6 +158,8 @@ a message at run time.
 
 ## BUGS
 
+- `free` and `free_contiguous` cannot tell a frame an allocation returned from one `new` left used or
+  `mark_used` reserved. Freeing such a frame does not panic, and a later allocation can return it.
 - `alloc_contiguous` takes no alignment beyond one frame, and `alloc_contiguous_aligned` accepts only a power-of-two alignment in frames; a device that needs any other alignment cannot ask for one.
 - The crate needs a 64-bit `usize`. The code casts a frame count and a bitmap index between `u64`
   and `usize`, and a `const` assertion refuses to build on a narrower target.

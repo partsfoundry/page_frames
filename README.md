@@ -72,8 +72,9 @@ Everything starts used. `new` marks every frame used, and a frame becomes alloca
 `mark_free` names its range as RAM. `free` and `free_contiguous` mark a used frame free without
 asking how it became used, so a caller must pass only frames an allocation returned; freeing a
 frame that was never declared RAM or that `mark_used` reserved frees it. A bitmap that started free
-would hand out a memory-mapped device's registers as scratch memory. Starting used makes the worst
-case wasted memory, never a write to a device.
+would hand out a memory-mapped device's registers as scratch memory. While the caller frees only
+what an allocation returned, starting used makes the worst case wasted memory, never a write to a
+device.
 
 Reserved memory rounds out and usable memory rounds in. `mark_used` claims every frame its range
 touches. A kernel image that ends at `0x4009_7010` still owns the frame at `0x4009_7000`, which
@@ -82,8 +83,9 @@ overwrite the tail of the kernel. `mark_free` frees only the frames wholly insid
 a frame at an unaligned end also holds bytes nobody said were RAM. Either rule wastes at most one
 frame at each end of a region. Getting either one wrong corrupts whatever owns the other bytes.
 
-The bitmap spans from the lowest frame to the highest, holes included. A hole never gets
-freed, and a frame's index stays one subtraction and one division.
+The bitmap spans from the lowest frame to the highest, holes included. While the caller frees only
+what an allocation returned, a hole never gets freed, and a frame's index stays one subtraction and
+one division.
 
 ## Building and testing
 

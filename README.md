@@ -69,7 +69,7 @@ otherwise:
 - A successful `alloc_contiguous_aligned` at base `0x4000_1000` returns a run that starts on the requested alignment of 1, 2, 4 or 8 frames, was all free before and is all used after.
 
 No harness covers `free_contiguous`, `new`, `largest_free_run`, or the panics in `free` and
-`free_contiguous`; the host tests cover them.
+`free_contiguous`; the host tests cover them, except the two panics in `new`, which no test covers.
 
 ## Design
 
@@ -84,8 +84,9 @@ Everything starts used. `new` marks every frame used, and a frame becomes alloca
 `mark_free` names its range as RAM. `free` and `free_contiguous` mark a used frame free without
 asking how it became used, so a caller must pass only frames an allocation returned; freeing a
 frame that was never declared RAM or that `mark_used` reserved frees it. A bitmap that started free
-would hand out a memory-mapped device's registers as scratch memory. Starting used makes the worst
-case wasted memory, never a write to a device.
+would hand out a memory-mapped device's registers as scratch memory. While the caller frees only
+what an allocation returned, starting used makes the worst case wasted memory, never a write to a
+device.
 
 Reserved memory rounds out and usable memory rounds in. `mark_used` claims every frame its range
 touches. A kernel image that ends at `0x4009_7010` still owns the frame at `0x4009_7000`, which
@@ -94,8 +95,9 @@ overwrite the tail of the kernel. `mark_free` frees only the frames wholly insid
 a frame at an unaligned end also holds bytes nobody said were RAM. Either rule wastes at most one
 frame at each end of a region. Getting either one wrong corrupts whatever owns the other bytes.
 
-The bitmap spans from the lowest frame to the highest, holes included. A hole never gets
-freed, and a frame's index stays one subtraction and one division.
+The bitmap spans from the lowest frame to the highest, holes included. While the caller frees only
+what an allocation returned, a hole never gets freed, and a frame's index stays one subtraction and
+one division.
 
 ## Building and testing
 
@@ -119,7 +121,8 @@ The tests run on the host and need no emulator.
 Install Kani first: `cargo install --locked
 kani-verifier --version 0.68.0`, then `cargo kani setup`. The setup step downloads a model
 checker and installs a nightly Rust toolchain through rustup, so it needs network access and takes
-about 500 megabytes of disk under Kani's directory.
+about 500 megabytes of disk under Kani's directory, and about 1.5 gigabytes more for the toolchain
+under rustup's.
 
 `cargo kani` runs all ten harnesses. On a shared build machine it took about two minutes, the first
 build included, with its largest process at about 600 megabytes. One harness runs alone with its

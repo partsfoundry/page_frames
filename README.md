@@ -5,15 +5,25 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/partsfoundry/page_frames#license)
 [![minimum Rust version](https://img.shields.io/badge/rust-1.87%2B-blue.svg)](https://github.com/partsfoundry/page_frames/blob/main/Cargo.toml)
 
-A physical page frame allocator over a borrowed bitmap, where every frame stays used until it is
-declared RAM.
+A physical page frame allocator over a borrowed bitmap, where every frame starts used and
+`mark_free` declares the ranges that are RAM.
 
 It hands out 4 KiB frames of physical memory, one bit per frame, from a bitmap the caller owns. It
 is the bottom of a kernel's memory hierarchy: page tables, the kernel heap, direct memory access
 (DMA) buffers and user pages all ask it, and nothing sits underneath it to ask. The crate is
-`no_std`, has no `unsafe` and no dependencies, and is dual licensed `MIT OR Apache-2.0`. Every
-property it claims is a Kani harness in the tree, and every harness carries a falsification patch
-that shows what turns it red.
+`no_std`, has no `unsafe` and no dependencies, and is dual licensed `MIT OR Apache-2.0`. Where a
+property it claims is carried by a Kani harness in the tree, the harness carries a falsification
+patch that shows what turns it red.
+
+The crate is not on crates.io: `Cargo.toml` sets `publish = false`, so `cargo add page_frames`
+cannot find it. Depend on it by Git instead:
+
+```sh
+cargo add --git https://github.com/partsfoundry/page_frames
+```
+
+`cargo doc --open` builds the documentation. docs.rs has no page for this crate until its first
+release.
 
 ## EXAMPLES
 
@@ -43,21 +53,23 @@ assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
 
 ## What is proven
 
-Ten Kani harnesses, each over an 8-frame bitmap with arbitrary contents unless it says otherwise:
+Ten Kani harnesses, each over an 8-frame bitmap with arbitrary contents unless its bullet says
+otherwise:
 
 - `containing` rounds every address down to an aligned frame that holds it.
 - `bitmap_size_bytes` gives enough bytes for every frame count up to 2^40.
 - A frame's address and its bitmap index are inverses, for every aligned base and totals up to 2^20.
-- Two back-to-back allocations never return the same frame.
-- Every frame `alloc` returns lies on a frame boundary inside the allocator's span.
-- `mark_free` frees only frames wholly inside its range, for every aligned base, start and length.
-- `mark_used` claims exactly the frames its range touches, for every aligned base, start and length.
-- After any one of `mark_free`, `mark_used`, `alloc`, `alloc_contiguous` or `free`, the used count
-  equals the number of set bits.
-- A successful `alloc_contiguous` returns a run that was all free and is now all used.
-- A successful `alloc_contiguous_aligned` returns a run that starts on the requested alignment, was all free before and is all used after.
+- Two back-to-back allocations at base 0 never return the same frame.
+- Every frame `alloc` returns at base `0x4000_0000` lies on a frame boundary inside the allocator's span.
+- `mark_free` frees only frames wholly inside its range, from an all-used bitmap, for every aligned base, start and length.
+- `mark_used` claims exactly the frames its range touches, from an all-free bitmap, for every aligned base, start and length.
+- After any one of `mark_free`, `mark_used`, `alloc`, `alloc_contiguous` or `free` at base 0, the
+  used count equals the number of set bits.
+- A successful `alloc_contiguous` at base 0 returns a run that was all free and is now all used.
+- A successful `alloc_contiguous_aligned` at base `0x4000_1000` returns a run that starts on the requested alignment of 1, 2, 4 or 8 frames, was all free before and is all used after.
 
-No harness covers `free_contiguous` yet; the host tests pin its refusals and its count.
+No harness covers `free_contiguous`, `new`, `largest_free_run`, or the panics in `free` and
+`free_contiguous`; the host tests cover them.
 
 ## Design
 
@@ -68,10 +80,12 @@ unit (MMU) to hide a scattered buffer. A bitmap also keeps its state outside the
 so its logic tests on the host with no memory at all. The cost is one bit per frame: 32 KiB of
 bitmap per GiB of RAM.
 
-Everything starts used. `new` marks every frame used, and a frame becomes allocatable only after a
-`mark_free` names its range as RAM. A bitmap that started free would hand out a memory-mapped
-device's registers as scratch memory. Starting used makes the worst case wasted memory, never a
-write to a device.
+Everything starts used. `new` marks every frame used, and a frame becomes allocatable after a
+`mark_free` names its range as RAM. `free` and `free_contiguous` mark a used frame free without
+asking how it became used, so a caller must pass only frames an allocation returned; freeing a
+frame that was never declared RAM or that `mark_used` reserved frees it. A bitmap that started free
+would hand out a memory-mapped device's registers as scratch memory. Starting used makes the worst
+case wasted memory, never a write to a device.
 
 Reserved memory rounds out and usable memory rounds in. `mark_used` claims every frame its range
 touches. A kernel image that ends at `0x4009_7010` still owns the frame at `0x4009_7000`, which
@@ -84,6 +98,10 @@ The bitmap spans from the lowest frame to the highest, holes included. A hole ne
 freed, and a frame's index stays one subtraction and one division.
 
 ## Building and testing
+
+Install Rust with `rustup` from [rustup.rs](https://rustup.rs). `cargo test` also needs a C
+toolchain for the host linker, for example `apt-get install -y build-essential` on Debian and
+Ubuntu; `cargo build` does not.
 
 ```sh
 cargo build
@@ -100,34 +118,40 @@ The tests run on the host and need no emulator.
 
 Install Kani first: `cargo install --locked
 kani-verifier --version 0.68.0`, then `cargo kani setup`. The setup step downloads a model
-checker, so it needs network access.
+checker and installs a nightly Rust toolchain through rustup, so it needs network access and takes
+about 500 megabytes of disk under Kani's directory.
 
 `cargo kani` runs all ten harnesses. On a shared build machine it took about two minutes, the first
-build included, with a peak of about 500 megabytes. One harness runs alone with its full path:
+build included, with its largest process at about 600 megabytes. One harness runs alone with its
+full path:
 
 ```sh
 cargo kani --harness verification::two_allocations_are_distinct --exact
 ```
 
-A passing run prints warnings that mean nothing. They are `use of an unstable feature`, `Found the
-following unsupported constructs`, `aborting path on assume(false)`, checks described as
-unreachable code, and future-compatibility warnings from Kani's toolchain. The last line is the answer: `Complete - 10
+Warnings you may see on a passing run, and that mean nothing, include `use of an unstable
+feature`, `Found the following unsupported constructs`, `aborting path on assume(false)`, checks
+described as unreachable code, and future-compatibility warnings from Kani's toolchain. The last
+line is the answer: `Complete - 10
 successfully verified harnesses, 0 failures, 10 total.`
 
 ### Running one falsification patch
 
 The patch below makes `alloc` mark the frame it hands out as free, so the next allocation can
-return the same frame:
+return the same frame. Each patch `falsifications/verification.<name>.patch` replays the harness
+`verification::<name>`:
 
 ```sh
 patch -p1 --no-backup-if-mismatch < falsifications/verification.two_allocations_are_distinct.patch
 cargo kani --harness verification::two_allocations_are_distinct --exact   # ends VERIFICATION:- FAILED
-git checkout -- src
+patch -R -p1 --no-backup-if-mismatch < falsifications/verification.two_allocations_are_distinct.patch
 ```
 
-The failing run reports `Status: FAILURE` on the harness's `assert_ne!`, then
-`VERIFICATION:- FAILED`. Kani prints the check's message as a placeholder, because it cannot format a message at
-run time.
+The failing run reports `Status: FAILURE` on
+`core::panicking::assert_failed_inner.assertion.2`, at `library/core/src/panicking.rs` line 452,
+then `VERIFICATION:- FAILED`. Kani prints the check's message as a placeholder (`This is a
+placeholder message; Kani doesn't support message formatted at runtime`), because it cannot format
+a message at run time.
 
 ## BUGS
 
@@ -136,13 +160,21 @@ run time.
   and `usize`, and a `const` assertion refuses to build on a narrower target.
 - `alloc_contiguous` leaves the scan hint where it was, so the next `alloc` scans over the run's
   frames before it finds a free one. The answer stays correct; only the scan is longer.
-- Both scans that look for a run, `alloc_contiguous` and `largest_free_run`, walk every frame.
+- `largest_free_run` walks every frame, and `alloc_contiguous` stops at the first run it finds and
+  walks every frame only when none is long enough.
 
 ## Minimum Rust version
 
 Rust 1.87, the first stable release with `u64::is_multiple_of` in a `const fn`. Check it with
-`rustup toolchain install 1.87 --profile minimal`, then `cargo +1.87 test`, and the bare-metal
-builds with the same `+1.87`.
+`rustup toolchain install 1.87 --profile minimal`, `cargo +1.87 test`, and the bare-metal builds
+after adding the targets to that toolchain:
+
+```sh
+rustup target add --toolchain 1.87 x86_64-unknown-none aarch64-unknown-none-softfloat riscv64imac-unknown-none-elf
+cargo +1.87 build --lib --target x86_64-unknown-none
+cargo +1.87 build --lib --target aarch64-unknown-none-softfloat
+cargo +1.87 build --lib --target riscv64imac-unknown-none-elf
+```
 
 ## License
 

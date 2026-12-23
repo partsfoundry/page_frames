@@ -324,6 +324,10 @@ impl<'a> PageFrameAllocator<'a> {
     /// [`alloc_contiguous`](Self::alloc_contiguous)'s is, and leaves the hint where it was for
     /// the same reason.
     ///
+    /// The Kani proof covers an eight-frame allocator at the fixed base `0x4000_1000`, for every
+    /// bitmap, every count and alignments of 1, 2, 4 and 8 frames; the sixteen-frame `GICv3`
+    /// pending table above is outside it.
+    ///
     /// Name: provisional, minted 2026-12-01 (UTC) by milestone/1068-gicv3-its.
     #[must_use = "a dropped run stays marked used and is leaked"]
     pub fn alloc_contiguous_aligned(
@@ -757,10 +761,12 @@ mod verification {
 
     /// Falsification: replayable `falsifications/verification.an_aligned_run_is_aligned_was_free_and_is_now_used.patch`
     /// **A successful `alloc_contiguous_aligned` returns an aligned run that was all free and is
-    /// now all used.** For every bitmap, every count and every power-of-two alignment, over a base
-    /// one frame past an aligned boundary (so a frame's index and its address disagree), the first
-    /// frame's physical address is a multiple of the alignment and each of the `count` frames was
-    /// free before the call and is used after it.
+    /// now all used.** For every eight-frame bitmap, every count and alignments of 1, 2, 4 and 8
+    /// frames (`kani::assume(shift <= 3)`), over the fixed base `0x4000_1000`, one frame past an
+    /// aligned boundary (so a frame's index and its address disagree), the first frame's physical
+    /// address is a multiple of the alignment and each of the `count` frames was free before the
+    /// call and is used after it. A sixteen-frame alignment, such as the `GICv3` pending table's,
+    /// is outside this proof.
     #[kani::proof]
     #[kani::unwind(10)]
     fn an_aligned_run_is_aligned_was_free_and_is_now_used() {

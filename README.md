@@ -5,8 +5,8 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/partsfoundry/page_frames#license)
 [![minimum Rust version](https://img.shields.io/badge/rust-1.87%2B-blue.svg)](https://github.com/partsfoundry/page_frames/blob/main/Cargo.toml)
 
-A physical page frame allocator over a borrowed bitmap, where every frame stays used until it is
-declared RAM.
+A physical page frame allocator over a borrowed bitmap, where every frame starts used and
+`mark_free` declares the ranges that are RAM.
 
 It hands out 4 KiB frames of physical memory, one bit per frame, from a bitmap the caller owns. It
 is the bottom of a kernel's memory hierarchy: page tables, the kernel heap, direct memory access
@@ -68,10 +68,12 @@ unit (MMU) to hide a scattered buffer. A bitmap also keeps its state outside the
 so its logic tests on the host with no memory at all. The cost is one bit per frame: 32 KiB of
 bitmap per GiB of RAM.
 
-Everything starts used. `new` marks every frame used, and a frame becomes allocatable only after a
-`mark_free` names its range as RAM. A bitmap that started free would hand out a memory-mapped
-device's registers as scratch memory. Starting used makes the worst case wasted memory, never a
-write to a device.
+Everything starts used. `new` marks every frame used, and a frame becomes allocatable after a
+`mark_free` names its range as RAM. `free` and `free_contiguous` mark a used frame free without
+asking how it became used, so a caller must pass only frames an allocation returned; freeing a
+frame that was never declared RAM or that `mark_used` reserved frees it. A bitmap that started free
+would hand out a memory-mapped device's registers as scratch memory. Starting used makes the worst
+case wasted memory, never a write to a device.
 
 Reserved memory rounds out and usable memory rounds in. `mark_used` claims every frame its range
 touches. A kernel image that ends at `0x4009_7010` still owns the frame at `0x4009_7000`, which
@@ -131,6 +133,8 @@ run time.
 
 ## BUGS
 
+- `free` and `free_contiguous` cannot tell a frame an allocation returned from one `new` left used or
+  `mark_used` reserved. Freeing such a frame does not panic, and a later allocation can return it.
 - `alloc_contiguous` takes no alignment beyond one frame, and `alloc_contiguous_aligned` accepts only a power-of-two alignment in frames; a device that needs any other alignment cannot ask for one.
 - The crate needs a 64-bit `usize`. The code casts a frame count and a bitmap index between `u64`
   and `usize`, and a `const` assertion refuses to build on a narrower target.

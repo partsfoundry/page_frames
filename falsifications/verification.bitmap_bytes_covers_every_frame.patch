@@ -14,7 +14,7 @@ Region: 1 src/lib.rs PageFrameAllocator::bitmap_size_bytes sha256:0c390731449b7d
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -162,7 +162,7 @@
+@@ -179,7 +179,7 @@
      /// Name: provisional, minted 2026-12-09 (UTC) by lane/bytes-quantity-words.
      #[must_use]
      pub const fn bitmap_size_bytes(frames: usize) -> usize {

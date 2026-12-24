@@ -1,8 +1,9 @@
 //! Host tests for the frame allocator. No emulator, no hardware, milliseconds.
 
+use memory_address_kinds::PhysicalMemoryAddress;
 use page_frames::{FRAME_BYTES, PageFrame, PageFrameAllocator};
 
-const BASE: u64 = 0x4000_0000;
+const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 
 /// 64 frames = 256 KiB of pretend RAM, 8 bytes of bitmap.
 fn allocator(bitmap: &mut [u8]) -> PageFrameAllocator<'_> {
@@ -30,7 +31,11 @@ fn alloc_hands_out_distinct_frames() {
     let mut seen = Vec::new();
     while let Some(f) = a.alloc() {
         assert!(!seen.contains(&f), "handed out {f:?} twice");
-        assert_eq!(f.physical_address() % FRAME_BYTES, 0, "not frame-aligned");
+        assert_eq!(
+            f.physical_address().get() % FRAME_BYTES,
+            0,
+            "not frame-aligned"
+        );
         seen.push(f);
     }
 
@@ -68,7 +73,9 @@ fn double_free_panics() {
 fn freeing_a_foreign_frame_panics() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
-    a.free(PageFrame::from_physical_address(0xdead_0000));
+    a.free(PageFrame::from_physical_address(
+        PhysicalMemoryAddress::new(0xdead_0000),
+    ));
 }
 
 // --- the one that actually matters ---
@@ -97,11 +104,11 @@ fn mark_used_claims_partially_covered_frames() {
     let mut handed_out = Vec::new();
     for _ in 0..64 {
         let Some(f) = a.alloc() else { break };
-        handed_out.push(f.physical_address());
+        handed_out.push(f.physical_address().get());
     }
-    assert!(!handed_out.contains(&BASE), "handed out frame 0");
+    assert!(!handed_out.contains(&BASE.get()), "handed out frame 0");
     assert!(
-        !handed_out.contains(&(BASE + FRAME_BYTES)),
+        !handed_out.contains(&(BASE.get() + FRAME_BYTES)),
         "handed out frame 1, which contains the last byte of the kernel"
     );
 }
@@ -112,7 +119,10 @@ fn mark_used_of_an_unaligned_start_claims_the_frame_it_starts_in() {
     let mut a = allocator(&mut bits);
 
     // Starts halfway through frame 2, ends halfway through frame 3.
-    a.mark_used(BASE + 2 * FRAME_BYTES + 100, FRAME_BYTES);
+    a.mark_used(
+        PhysicalMemoryAddress::new(BASE.get() + 2 * FRAME_BYTES + 100),
+        FRAME_BYTES,
+    );
 
     assert_eq!(a.stats().used_frames, 2, "must claim frames 2 and 3");
 }
@@ -124,7 +134,10 @@ fn mark_used_is_idempotent() {
 
     a.mark_used(BASE, 4 * FRAME_BYTES);
     a.mark_used(BASE, 4 * FRAME_BYTES);
-    a.mark_used(BASE + FRAME_BYTES, FRAME_BYTES);
+    a.mark_used(
+        PhysicalMemoryAddress::new(BASE.get() + FRAME_BYTES),
+        FRAME_BYTES,
+    );
 
     // The kernel image, the DTB, and the bitmap can overlap. Reserving a frame twice
     // must not corrupt the used count, or the allocator's accounting drifts and the
@@ -139,8 +152,11 @@ fn regions_outside_our_range_are_ignored() {
 
     // The device tree can describe reserved regions in memory we do not manage (MMIO,
     // secure-world firmware). Clamping rather than panicking is the whole point.
-    a.mark_used(0, FRAME_BYTES); // below our base
-    a.mark_used(BASE + 1000 * FRAME_BYTES, FRAME_BYTES); // above our top
+    a.mark_used(PhysicalMemoryAddress::new(0), FRAME_BYTES); // below our base
+    a.mark_used(
+        PhysicalMemoryAddress::new(BASE.get() + 1000 * FRAME_BYTES),
+        FRAME_BYTES,
+    ); // above our top
 
     assert_eq!(a.stats().used_frames, 0);
 }
@@ -156,7 +172,9 @@ fn all_used(bitmap: &mut [u8]) -> PageFrameAllocator<'_> {
 fn free_frames(a: &PageFrameAllocator<'_>) -> Vec<u64> {
     (0..64)
         .filter(|&i| {
-            a.is_used(PageFrame::from_physical_address(BASE + i * FRAME_BYTES)) == Some(false)
+            a.is_used(PageFrame::from_physical_address(
+                PhysicalMemoryAddress::new(BASE.get() + i * FRAME_BYTES),
+            )) == Some(false)
         })
         .collect()
 }
@@ -168,7 +186,10 @@ fn mark_free_of_an_unaligned_start_keeps_the_frame_it_starts_in() {
 
     // A usable region from 100 bytes into frame 2 to the end of frame 5. Frame 2's first 100
     // bytes were never said to be RAM, so frame 2 stays used.
-    a.mark_free(BASE + 2 * FRAME_BYTES + 100, 4 * FRAME_BYTES - 100);
+    a.mark_free(
+        PhysicalMemoryAddress::new(BASE.get() + 2 * FRAME_BYTES + 100),
+        4 * FRAME_BYTES - 100,
+    );
 
     assert_eq!(free_frames(&a), [3, 4, 5]);
     assert_eq!(a.stats().free_frames(), 3);
@@ -180,7 +201,10 @@ fn mark_free_of_an_unaligned_end_keeps_the_frame_it_ends_in() {
     let mut a = all_used(&mut bits);
 
     // Frames 2 to 4 whole, then the first byte of frame 5.
-    a.mark_free(BASE + 2 * FRAME_BYTES, 3 * FRAME_BYTES + 1);
+    a.mark_free(
+        PhysicalMemoryAddress::new(BASE.get() + 2 * FRAME_BYTES),
+        3 * FRAME_BYTES + 1,
+    );
 
     assert_eq!(free_frames(&a), [2, 3, 4]);
 }
@@ -191,9 +215,15 @@ fn mark_free_of_a_region_smaller_than_a_frame_frees_nothing() {
     let mut a = all_used(&mut bits);
 
     // Inside one frame, touching neither of its edges.
-    a.mark_free(BASE + 7 * FRAME_BYTES + 16, FRAME_BYTES - 32);
+    a.mark_free(
+        PhysicalMemoryAddress::new(BASE.get() + 7 * FRAME_BYTES + 16),
+        FRAME_BYTES - 32,
+    );
     // Starting on a boundary, one byte short of a whole frame.
-    a.mark_free(BASE + 9 * FRAME_BYTES, FRAME_BYTES - 1);
+    a.mark_free(
+        PhysicalMemoryAddress::new(BASE.get() + 9 * FRAME_BYTES),
+        FRAME_BYTES - 1,
+    );
 
     assert_eq!(a.stats().free_frames(), 0);
     assert_eq!(a.alloc(), None);
@@ -206,12 +236,18 @@ fn mark_free_of_a_region_straddling_one_boundary_frees_nothing() {
 
     // The second half of frame 3 and the first half of frame 4: a whole frame's worth of bytes,
     // and no whole frame.
-    a.mark_free(BASE + 3 * FRAME_BYTES + FRAME_BYTES / 2, FRAME_BYTES);
+    a.mark_free(
+        PhysicalMemoryAddress::new(BASE.get() + 3 * FRAME_BYTES + FRAME_BYTES / 2),
+        FRAME_BYTES,
+    );
 
     assert_eq!(a.stats().free_frames(), 0);
 
     // Twice as long, it covers exactly frame 4 and part of frames 3 and 5.
-    a.mark_free(BASE + 3 * FRAME_BYTES + FRAME_BYTES / 2, 2 * FRAME_BYTES);
+    a.mark_free(
+        PhysicalMemoryAddress::new(BASE.get() + 3 * FRAME_BYTES + FRAME_BYTES / 2),
+        2 * FRAME_BYTES,
+    );
 
     assert_eq!(free_frames(&a), [4]);
 }
@@ -227,7 +263,9 @@ fn alloc_contiguous_returns_adjacent_frames() {
     assert_eq!(a.stats().used_frames, 4);
 
     for i in 0..4u64 {
-        let f = PageFrame::from_physical_address(first.physical_address() + i * FRAME_BYTES);
+        let f = PageFrame::from_physical_address(PhysicalMemoryAddress::new(
+            first.physical_address().get() + i * FRAME_BYTES,
+        ));
         assert_eq!(
             a.is_used(f),
             Some(true),
@@ -244,12 +282,15 @@ fn alloc_contiguous_skips_a_fragmented_gap() {
 
     // Punch a hole so the first plausible run is too short: frames 0-2 free, 3 used,
     // then everything else free. A request for 4 must skip past the hole.
-    a.mark_used(BASE + 3 * FRAME_BYTES, FRAME_BYTES);
+    a.mark_used(
+        PhysicalMemoryAddress::new(BASE.get() + 3 * FRAME_BYTES),
+        FRAME_BYTES,
+    );
 
     let first = a.alloc_contiguous(4).unwrap();
     assert_eq!(
         first.physical_address(),
-        BASE + 4 * FRAME_BYTES,
+        PhysicalMemoryAddress::new(BASE.get() + 4 * FRAME_BYTES),
         "should start after the hole, not before it"
     );
 }
@@ -262,7 +303,10 @@ fn alloc_contiguous_fails_when_no_run_is_long_enough() {
 
     // Reserve every other frame. Now the longest free run is 1.
     for i in (0..64).step_by(2) {
-        a.mark_used(BASE + i * FRAME_BYTES, FRAME_BYTES);
+        a.mark_used(
+            PhysicalMemoryAddress::new(BASE.get() + i * FRAME_BYTES),
+            FRAME_BYTES,
+        );
     }
 
     assert_eq!(a.alloc_contiguous(2), None);
@@ -283,18 +327,23 @@ fn alloc_contiguous_of_everything_works_exactly_once() {
 fn alloc_contiguous_aligned_starts_on_the_boundary() {
     let mut bits = [0u8; 8];
     // A base one frame past a 64 KiB boundary, so the index and the address disagree.
-    let base = BASE + FRAME_BYTES;
+    let base = PhysicalMemoryAddress::new(BASE.get() + FRAME_BYTES);
     let mut a = PageFrameAllocator::new(base, 64, &mut bits);
     a.mark_free(base, 64 * FRAME_BYTES);
 
     let first = a.alloc_contiguous_aligned(2, 16).unwrap();
-    assert_eq!(first.physical_address() % (16 * FRAME_BYTES), 0);
-    assert_eq!(first.physical_address(), BASE + 16 * FRAME_BYTES);
+    assert_eq!(first.physical_address().get() % (16 * FRAME_BYTES), 0);
+    assert_eq!(
+        first.physical_address(),
+        PhysicalMemoryAddress::new(BASE.get() + 16 * FRAME_BYTES)
+    );
     assert_eq!(a.stats().used_frames, 2);
     // Exactly the run is taken: both its frames, and neither neighbor.
     for (index, used) in [(14, false), (15, true), (16, true), (17, false)] {
         assert_eq!(
-            a.is_used(PageFrame::from_physical_address(base + index * FRAME_BYTES)),
+            a.is_used(PageFrame::from_physical_address(
+                PhysicalMemoryAddress::new(base.get() + index * FRAME_BYTES)
+            )),
             Some(used),
             "frame {index}"
         );
@@ -310,10 +359,16 @@ fn alloc_contiguous_aligned_starts_on_the_boundary() {
 fn alloc_contiguous_aligned_skips_a_used_frame_inside_an_aligned_run() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
-    a.mark_used(BASE + 3 * FRAME_BYTES, FRAME_BYTES);
+    a.mark_used(
+        PhysicalMemoryAddress::new(BASE.get() + 3 * FRAME_BYTES),
+        FRAME_BYTES,
+    );
 
     let first = a.alloc_contiguous_aligned(4, 8).unwrap();
-    assert_eq!(first.physical_address(), BASE + 8 * FRAME_BYTES);
+    assert_eq!(
+        first.physical_address(),
+        PhysicalMemoryAddress::new(BASE.get() + 8 * FRAME_BYTES)
+    );
 }
 
 #[test]
@@ -402,7 +457,10 @@ fn free_contiguous_refuses_a_run_past_the_end() {
 fn free_contiguous_refuses_a_foreign_run() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
-    a.free_contiguous(PageFrame::from_physical_address(0xdead_0000), 1);
+    a.free_contiguous(
+        PageFrame::from_physical_address(PhysicalMemoryAddress::new(0xdead_0000)),
+        1,
+    );
 }
 
 #[test]
@@ -434,12 +492,14 @@ fn the_base_frame_and_the_empty_range_are_exact() {
     );
     // One byte below it is not ours at all: None, never a verdict.
     assert_eq!(
-        a.is_used(PageFrame::from_physical_address(BASE - FRAME_BYTES)),
+        a.is_used(PageFrame::from_physical_address(
+            PhysicalMemoryAddress::new(BASE.get() - FRAME_BYTES)
+        )),
         None
     );
 
     // A zero-size range touches no frame, wherever it starts.
-    a.mark_used(BASE + 100, 0);
+    a.mark_used(PhysicalMemoryAddress::new(BASE.get() + 100), 0);
     a.mark_used(BASE, 0);
     assert_eq!(
         a.is_used(PageFrame::from_physical_address(BASE)),
@@ -466,11 +526,15 @@ fn a_frame_past_the_last_one_is_not_ours() {
     a.mark_free(BASE, 60 * FRAME_BYTES);
 
     assert_eq!(
-        a.is_used(PageFrame::from_physical_address(BASE + 59 * FRAME_BYTES)),
+        a.is_used(PageFrame::from_physical_address(
+            PhysicalMemoryAddress::new(BASE.get() + 59 * FRAME_BYTES)
+        )),
         Some(false)
     );
     assert_eq!(
-        a.is_used(PageFrame::from_physical_address(BASE + 60 * FRAME_BYTES)),
+        a.is_used(PageFrame::from_physical_address(
+            PhysicalMemoryAddress::new(BASE.get() + 60 * FRAME_BYTES)
+        )),
         None
     );
 }
@@ -489,7 +553,10 @@ fn the_longest_free_run_is_not_the_free_count() {
     assert_eq!(a.stats().free_frames(), 64);
 
     // Punch a used frame into the middle. Free drops by one; the longest run halves.
-    a.mark_used(BASE + 32 * FRAME_BYTES, FRAME_BYTES);
+    a.mark_used(
+        PhysicalMemoryAddress::new(BASE.get() + 32 * FRAME_BYTES),
+        FRAME_BYTES,
+    );
     assert_eq!(a.stats().free_frames(), 63);
     assert_eq!(a.largest_free_run(), 32);
     assert!(
@@ -535,15 +602,25 @@ fn an_unaligned_physical_address_is_refused_without_a_panic() {
         PageFrame::try_aligned(BASE),
         Some(PageFrame::from_physical_address(BASE))
     );
-    assert_eq!(PageFrame::try_aligned(BASE + 1), None);
-    assert_eq!(PageFrame::try_aligned(u64::MAX), None);
+    assert_eq!(
+        PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)),
+        None
+    );
+    assert_eq!(
+        PageFrame::try_aligned(PhysicalMemoryAddress::new(u64::MAX)),
+        None
+    );
 }
 
 #[test]
 fn a_frame_can_key_a_set() {
     let mut set = std::collections::HashSet::new();
     set.insert(PageFrame::from_physical_address(BASE));
-    assert!(set.contains(&PageFrame::containing(BASE + 5)));
+    assert!(
+        set.contains(&PageFrame::containing(PhysicalMemoryAddress::new(
+            BASE.get() + 5
+        )))
+    );
 }
 
 #[test]
@@ -554,10 +631,13 @@ fn a_contiguous_run_leaves_the_next_alloc_a_free_frame() {
     let run = a.alloc_contiguous(4).unwrap();
     let next = a.alloc().unwrap();
     assert_eq!(first.physical_address(), BASE);
-    assert_eq!(run.physical_address(), BASE + FRAME_BYTES);
+    assert_eq!(
+        run.physical_address(),
+        PhysicalMemoryAddress::new(BASE.get() + FRAME_BYTES)
+    );
     assert_eq!(
         next.physical_address(),
-        BASE + 5 * FRAME_BYTES,
+        PhysicalMemoryAddress::new(BASE.get() + 5 * FRAME_BYTES),
         "the scan steps over the run"
     );
 }

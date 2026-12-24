@@ -20,6 +20,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use memory_address_kinds::PhysicalMemoryAddress;
+
 // The casts between `u64` and `usize` below (a frame count, a bitmap index) are exact only where
 // `usize` holds 64 bits; a narrower target would truncate them silently.
 const _: () = assert!(usize::BITS >= 64, "page_frames needs a 64-bit usize");
@@ -32,22 +34,25 @@ pub const FRAME_BYTES: u64 = 4096;
 
 /// A physical address, guaranteed frame-aligned.
 ///
-/// A newtype rather than a bare `u64`, so the compiler keeps physical and virtual addresses
-/// apart.
+/// It adds alignment to [`PhysicalMemoryAddress`], whose kind keeps physical and virtual
+/// addresses apart.
 ///
 /// # Examples
 ///
 /// A frame is an address that is known to be aligned, which is the point of the newtype:
 ///
 /// ```
-/// use page_frames::{PageFrame, FRAME_BYTES};
+/// use memory_address_kinds::PhysicalMemoryAddress;
+/// use page_frames::PageFrame;
 ///
 /// // `containing` rounds down to the frame an arbitrary address falls in.
-/// assert_eq!(PageFrame::containing(0x4000_0FFF).physical_address(), 0x4000_0000);
-/// assert_eq!(PageFrame::containing(0x4000_1000).physical_address(), 0x4000_1000);
+/// let inside = PageFrame::containing(PhysicalMemoryAddress::new(0x4000_0FFF));
+/// assert_eq!(inside.physical_address(), PhysicalMemoryAddress::new(0x4000_0000));
+/// let next = PageFrame::containing(PhysicalMemoryAddress::new(0x4000_1000));
+/// assert_eq!(next.physical_address(), PhysicalMemoryAddress::new(0x4000_1000));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PageFrame(u64);
+pub struct PageFrame(PhysicalMemoryAddress);
 
 impl PageFrame {
     /// Name the frame at `physical_address`.
@@ -64,9 +69,9 @@ impl PageFrame {
     ///
     /// Name: ratified 2026-11-20 (UTC).
     #[must_use]
-    pub const fn from_physical_address(physical_address: u64) -> Self {
+    pub const fn from_physical_address(physical_address: PhysicalMemoryAddress) -> Self {
         assert!(
-            physical_address.is_multiple_of(FRAME_BYTES),
+            physical_address.get().is_multiple_of(FRAME_BYTES),
             "address is not frame-aligned"
         );
         PageFrame(physical_address)
@@ -77,8 +82,8 @@ impl PageFrame {
     ///
     /// Name: ratified 2026-11-20 (UTC).
     #[must_use]
-    pub const fn try_aligned(physical_address: u64) -> Option<Self> {
-        if physical_address.is_multiple_of(FRAME_BYTES) {
+    pub const fn try_aligned(physical_address: PhysicalMemoryAddress) -> Option<Self> {
+        if physical_address.get().is_multiple_of(FRAME_BYTES) {
             Some(PageFrame(physical_address))
         } else {
             None
@@ -87,15 +92,17 @@ impl PageFrame {
 
     /// The frame containing `physical_address`, rounding down.
     #[must_use]
-    pub const fn containing(physical_address: u64) -> Self {
-        PageFrame(physical_address - physical_address % FRAME_BYTES)
+    pub const fn containing(physical_address: PhysicalMemoryAddress) -> Self {
+        PageFrame(PhysicalMemoryAddress::new(
+            physical_address.get() - physical_address.get() % FRAME_BYTES,
+        ))
     }
 
     /// The physical address of this frame's first byte.
     ///
     /// Name: ratified 2026-11-20 (UTC).
     #[must_use]
-    pub const fn physical_address(self) -> u64 {
+    pub const fn physical_address(self) -> PhysicalMemoryAddress {
         self.0
     }
 }
@@ -132,9 +139,10 @@ impl Stats {
 /// and what inside it is already spoken for.
 ///
 /// ```
+/// use memory_address_kinds::PhysicalMemoryAddress;
 /// use page_frames::{PageFrameAllocator, PageFrame, FRAME_BYTES};
 ///
-/// const BASE: u64 = 0x4000_0000;
+/// const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 /// const TOTAL: usize = 64;                      // 64 frames of address space
 /// let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
 /// let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
@@ -147,7 +155,7 @@ impl Stats {
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
 ///
 /// let f = allocator.alloc().expect("60 frames are free");
-/// assert!(f.physical_address() >= BASE + 4 * FRAME_BYTES, "never hands back the kernel's own frames");
+/// assert!(f.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES, "never hands back the kernel's own frames");
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 5);
 ///
 /// allocator.free(f);
@@ -156,7 +164,7 @@ impl Stats {
 pub struct PageFrameAllocator<'a> {
     bitmap: &'a mut [u8],
     /// Physical address of frame 0.
-    base: u64,
+    base: PhysicalMemoryAddress,
     /// How many frames we track. May be less than `bitmap.len() * 8`.
     total: usize,
     used: usize,
@@ -200,9 +208,9 @@ impl<'a> PageFrameAllocator<'a> {
     ///
     /// # Panics
     /// If `bitmap` is too small, or `base` is not frame-aligned.
-    pub fn new(base: u64, total: usize, bitmap: &'a mut [u8]) -> Self {
+    pub fn new(base: PhysicalMemoryAddress, total: usize, bitmap: &'a mut [u8]) -> Self {
         assert!(
-            base.is_multiple_of(FRAME_BYTES),
+            base.get().is_multiple_of(FRAME_BYTES),
             "base must be frame-aligned"
         );
         assert!(
@@ -240,7 +248,7 @@ impl<'a> PageFrameAllocator<'a> {
     /// nothing. Under-freeing wastes at most 4 KiB at each end of a region. Frames outside what
     /// the allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
     /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
-    pub fn mark_free(&mut self, start: u64, bytes: u64) {
+    pub fn mark_free(&mut self, start: PhysicalMemoryAddress, bytes: u64) {
         for i in self.whole_frames_in(start, bytes) {
             if self.is_index_used(i) {
                 self.set(i, false);
@@ -258,7 +266,7 @@ impl<'a> PageFrameAllocator<'a> {
     /// kernel. Over-reserving wastes at most 4 KiB at each end of a region. Frames outside what the
     /// allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
     /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
-    pub fn mark_used(&mut self, start: u64, bytes: u64) {
+    pub fn mark_used(&mut self, start: PhysicalMemoryAddress, bytes: u64) {
         for i in self.page_frame_range(start, bytes) {
             if !self.is_index_used(i) {
                 self.set(i, true);
@@ -277,7 +285,7 @@ impl<'a> PageFrameAllocator<'a> {
         self.set(i, true);
         self.used += 1;
         self.hint = i + 1;
-        Some(PageFrame(self.base + i as u64 * FRAME_BYTES))
+        Some(self.frame_at(i))
     }
 
     /// Allocate `count` **physically contiguous** frames, and return the first.
@@ -315,7 +323,7 @@ impl<'a> PageFrameAllocator<'a> {
                     self.set(j, true);
                 }
                 self.used += count;
-                return Some(PageFrame(self.base + run_start as u64 * FRAME_BYTES));
+                return Some(self.frame_at(run_start));
             }
         }
 
@@ -358,8 +366,8 @@ impl<'a> PageFrameAllocator<'a> {
                 continue;
             }
             if run == 0 {
-                let physical_address = self.base + i as u64 * FRAME_BYTES;
-                if !physical_address.is_multiple_of(align_bytes) {
+                let physical_address = self.frame_at(i).physical_address();
+                if !physical_address.get().is_multiple_of(align_bytes) {
                     continue;
                 }
                 run_start = i;
@@ -371,7 +379,7 @@ impl<'a> PageFrameAllocator<'a> {
                     self.set(j, true);
                 }
                 self.used += count;
-                return Some(PageFrame(self.base + run_start as u64 * FRAME_BYTES));
+                return Some(self.frame_at(run_start));
             }
         }
 
@@ -426,7 +434,7 @@ impl<'a> PageFrameAllocator<'a> {
         assert!(
             self.is_index_used(i),
             "double free of frame {:#x}",
-            frame.physical_address()
+            frame.physical_address().get()
         );
 
         self.set(i, false);
@@ -468,7 +476,7 @@ impl<'a> PageFrameAllocator<'a> {
         if let Some(i) = (start..end).find(|&i| !self.is_index_used(i)) {
             panic!(
                 "double free of frame {:#x} in a run",
-                self.base + i as u64 * FRAME_BYTES
+                self.frame_at(i).physical_address().get()
             );
         }
 
@@ -487,12 +495,20 @@ impl<'a> PageFrameAllocator<'a> {
         Some(self.is_index_used(self.index_of(frame)?))
     }
 
+    /// The frame at bitmap index `i`.
+    fn frame_at(&self, i: usize) -> PageFrame {
+        PageFrame(PhysicalMemoryAddress::new(
+            self.base.get() + i as u64 * FRAME_BYTES,
+        ))
+    }
+
     fn index_of(&self, frame: PageFrame) -> Option<usize> {
-        let physical_address = frame.physical_address();
-        if physical_address < self.base {
+        let physical_address = frame.physical_address().get();
+        let base = self.base.get();
+        if physical_address < base {
             return None;
         }
-        let i = ((physical_address - self.base) / FRAME_BYTES) as usize;
+        let i = ((physical_address - base) / FRAME_BYTES) as usize;
         (i < self.total).then_some(i)
     }
 
@@ -501,14 +517,16 @@ impl<'a> PageFrameAllocator<'a> {
     /// Start rounds **up**, end rounds **down**, and a range holding no whole frame is empty. See
     /// [`mark_free`](Self::mark_free). `base` is frame-aligned, so rounding an offset from it
     /// rounds the address.
-    fn whole_frames_in(&self, start: u64, bytes: u64) -> core::ops::Range<usize> {
+    fn whole_frames_in(&self, start: PhysicalMemoryAddress, bytes: u64) -> core::ops::Range<usize> {
+        let base = self.base.get();
+        let start = start.get();
         let end = start.saturating_add(bytes);
-        if end <= self.base {
+        if end <= base {
             return 0..0;
         }
 
-        let first = start.max(self.base) - self.base;
-        let last = end - self.base;
+        let first = start.max(base) - base;
+        let last = end - base;
 
         let lo = first.div_ceil(FRAME_BYTES);
         let hi = (last / FRAME_BYTES).min(self.total as u64);
@@ -523,13 +541,19 @@ impl<'a> PageFrameAllocator<'a> {
     /// Every frame index touched by `[start, start+bytes)`, clamped to what we manage.
     ///
     /// Start rounds **down**, end rounds **up**. See [`mark_used`](Self::mark_used).
-    fn page_frame_range(&self, start: u64, bytes: u64) -> core::ops::Range<usize> {
-        if bytes == 0 || start.saturating_add(bytes) <= self.base {
+    fn page_frame_range(
+        &self,
+        start: PhysicalMemoryAddress,
+        bytes: u64,
+    ) -> core::ops::Range<usize> {
+        let base = self.base.get();
+        let start = start.get();
+        if bytes == 0 || start.saturating_add(bytes) <= base {
             return 0..0;
         }
 
-        let first = start.max(self.base) - self.base;
-        let last = (start.saturating_add(bytes)).saturating_sub(self.base);
+        let first = start.max(base) - base;
+        let last = (start.saturating_add(bytes)).saturating_sub(base);
 
         let lo = (first / FRAME_BYTES) as usize;
         let hi = (last.div_ceil(FRAME_BYTES) as usize).min(self.total);
@@ -570,10 +594,10 @@ mod verification {
     #[kani::proof]
     fn containing_rounds_down_within_a_frame() {
         let physical_address: u64 = kani::any();
-        let f = PageFrame::containing(physical_address);
-        assert!(f.physical_address().is_multiple_of(FRAME_BYTES));
-        assert!(f.physical_address() <= physical_address);
-        assert!(physical_address - f.physical_address() < FRAME_BYTES);
+        let f = PageFrame::containing(PhysicalMemoryAddress::new(physical_address));
+        assert!(f.physical_address().get().is_multiple_of(FRAME_BYTES));
+        assert!(f.physical_address().get() <= physical_address);
+        assert!(physical_address - f.physical_address().get() < FRAME_BYTES);
     }
 
     /// Falsification: replayable `falsifications/verification.bitmap_bytes_covers_every_frame.patch`
@@ -603,12 +627,12 @@ mod verification {
         let mut bitmap = [0u8; 1]; // index_of reads only base and total, never the bitmap
         let allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base,
+            base: PhysicalMemoryAddress::new(base),
             total,
             used: 0,
             hint: 0,
         };
-        let frame = PageFrame(base + i as u64 * FRAME_BYTES);
+        let frame = PageFrame(PhysicalMemoryAddress::new(base + i as u64 * FRAME_BYTES));
         assert_eq!(allocator.index_of(frame), Some(i));
     }
 
@@ -622,7 +646,7 @@ mod verification {
         let mut bitmap: [u8; 1] = kani::any(); // eight frames, arbitrary used/free pattern
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base: 0,
+            base: PhysicalMemoryAddress::new(0),
             total: 8,
             used: 0,
             hint: 0,
@@ -653,12 +677,12 @@ mod verification {
         let mut bitmap = [0xffu8; 1]; // eight frames, all used, as `new` leaves them
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base,
+            base: PhysicalMemoryAddress::new(base),
             total: 8,
             used: 8,
             hint: 0,
         };
-        allocator.mark_free(start, bytes);
+        allocator.mark_free(PhysicalMemoryAddress::new(start), bytes);
 
         let i: usize = kani::any();
         kani::assume(i < 8);
@@ -680,15 +704,15 @@ mod verification {
         let base = 0x4000_0000u64; // an arbitrary aligned base
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base,
+            base: PhysicalMemoryAddress::new(base),
             total: 8,
             used: 0,
             hint: 0,
         };
         if let Some(f) = allocator.alloc() {
-            assert!(f.physical_address().is_multiple_of(FRAME_BYTES));
-            assert!(f.physical_address() >= base);
-            assert!(f.physical_address() < base + 8 * FRAME_BYTES);
+            assert!(f.physical_address().get().is_multiple_of(FRAME_BYTES));
+            assert!(f.physical_address().get() >= base);
+            assert!(f.physical_address().get() < base + 8 * FRAME_BYTES);
         }
     }
 
@@ -710,12 +734,12 @@ mod verification {
         let mut bitmap = [0u8; 1]; // eight frames, all free
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base,
+            base: PhysicalMemoryAddress::new(base),
             total: 8,
             used: 0,
             hint: 0,
         };
-        allocator.mark_used(start, bytes);
+        allocator.mark_used(PhysicalMemoryAddress::new(start), bytes);
 
         let i: usize = kani::any();
         kani::assume(i < 8);
@@ -737,15 +761,15 @@ mod verification {
         let used = bitmap[0].count_ones() as usize;
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base: 0,
+            base: PhysicalMemoryAddress::new(0),
             total: 8,
             used,
             hint: kani::any(),
         };
         kani::assume(allocator.hint <= 8);
         match kani::any::<u8>() % 5 {
-            0 => allocator.mark_free(kani::any(), kani::any()),
-            1 => allocator.mark_used(kani::any(), kani::any()),
+            0 => allocator.mark_free(PhysicalMemoryAddress::new(kani::any()), kani::any()),
+            1 => allocator.mark_used(PhysicalMemoryAddress::new(kani::any()), kani::any()),
             2 => {
                 let _ = allocator.alloc();
             }
@@ -755,7 +779,9 @@ mod verification {
             _ => {
                 let i: usize = kani::any();
                 kani::assume(i < 8 && allocator.is_index_used(i));
-                allocator.free(PageFrame(i as u64 * FRAME_BYTES));
+                allocator.free(PageFrame(PhysicalMemoryAddress::new(
+                    i as u64 * FRAME_BYTES,
+                )));
             }
         }
         let set_bits: usize = allocator.bitmap[0].count_ones() as usize;
@@ -773,14 +799,14 @@ mod verification {
         let before = bitmap[0];
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base: 0,
+            base: PhysicalMemoryAddress::new(0),
             total: 8,
             used: 0,
             hint: 0,
         };
         let count: usize = kani::any();
         if let Some(first) = allocator.alloc_contiguous(count) {
-            let first = (first.physical_address() / FRAME_BYTES) as usize;
+            let first = (first.physical_address().get() / FRAME_BYTES) as usize;
             assert!(count >= 1 && first + count <= 8);
             for j in first..first + count {
                 assert!(before & (1 << j) == 0, "a frame of the run was not free");
@@ -808,7 +834,7 @@ mod verification {
         let base = 0x4000_0000u64 + FRAME_BYTES;
         let mut allocator = PageFrameAllocator {
             bitmap: &mut bitmap,
-            base,
+            base: PhysicalMemoryAddress::new(base),
             total: 8,
             used: 0,
             hint: 0,
@@ -821,9 +847,10 @@ mod verification {
             assert!(
                 first
                     .physical_address()
+                    .get()
                     .is_multiple_of(align_frames as u64 * FRAME_BYTES)
             );
-            let first = ((first.physical_address() - base) / FRAME_BYTES) as usize;
+            let first = ((first.physical_address().get() - base) / FRAME_BYTES) as usize;
             assert!(count >= 1 && first + count <= 8);
             for j in first..first + count {
                 assert!(before & (1 << j) == 0, "a frame of the run was not free");

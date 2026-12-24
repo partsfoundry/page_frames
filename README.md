@@ -11,16 +11,29 @@ A physical page frame allocator over a borrowed bitmap, where every frame starts
 It hands out 4 KiB frames of physical memory, one bit per frame, from a bitmap the caller owns. It
 is the bottom of a kernel's memory hierarchy: page tables, the kernel heap, direct memory access
 (DMA) buffers and user pages all ask it, and nothing sits underneath it to ask. The crate is
-`no_std`, has no `unsafe` and no dependencies, and is dual licensed `MIT OR Apache-2.0`. Where a
-property it claims is carried by a Kani harness in the tree, the harness carries a falsification
-patch that shows what turns it red.
+`no_std`, has no `unsafe` and one dependency,
+[`memory_address_kinds`](https://github.com/partsfoundry/memory_address_kinds), whose
+`PhysicalMemoryAddress` is the type of every address here, and is dual licensed
+`MIT OR Apache-2.0`. Where a property it claims is carried by a Kani harness in the tree, the
+harness carries a falsification patch that shows what turns it red.
 
 The crate is not on crates.io: `Cargo.toml` sets `publish = false`, so `cargo add page_frames`
 cannot find it. Depend on it by Git instead:
 
 ```sh
-cargo add --git https://github.com/partsfoundry/page_frames
+cargo add --git https://github.com/partsfoundry/page_frames --rev <full commit hash>
 ```
+
+To build an address, depend on `memory_address_kinds` too, with this line under `[dependencies]`
+in your `Cargo.toml`:
+
+```toml
+memory_address_kinds = { version = "0.1.0-pre.1", git = "https://github.com/partsfoundry/memory_address_kinds", rev = "708ac40ed8bbff77d27d8727938f4d90e5e0404d" }
+```
+
+Use the `memory_address_kinds` commit that `Cargo.toml` names at the `page_frames` commit you pin.
+Another one gives a different `PhysicalMemoryAddress` type that does not match the one this crate
+takes.
 
 `cargo doc --open` builds the documentation. docs.rs has no page for this crate until its first
 release.
@@ -31,9 +44,10 @@ The wiring an early boot does. Name the span, hand it a bitmap, declare what is 
 reserve what inside it is already spoken for:
 
 ```rust
+use memory_address_kinds::PhysicalMemoryAddress;
 use page_frames::{FRAME_BYTES, PageFrameAllocator};
 
-const BASE: u64 = 0x4000_0000;
+const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 const TOTAL: usize = 64; // 64 frames of address space
 let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
 let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
@@ -43,7 +57,7 @@ allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES); // all of it is real RAM
 allocator.mark_used(BASE, 4 * FRAME_BYTES); // the first four frames hold the kernel image
 
 let frame = allocator.alloc().expect("60 frames are free");
-assert!(frame.physical_address() >= BASE + 4 * FRAME_BYTES);
+assert!(frame.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES);
 allocator.free(frame);
 
 let run = allocator.alloc_contiguous(8).expect("a run of 8 is free");
@@ -170,7 +184,7 @@ a message at run time.
 
 ## Minimum Rust version
 
-Rust 1.87, the first stable release with `u64::is_multiple_of` in a `const fn`. Check it with
+Rust 1.87 is the oldest release this crate is tested on. Check it with
 `rustup toolchain install 1.87 --profile minimal`, `cargo +1.87 test`, and the bare-metal builds
 after adding the targets to that toolchain:
 

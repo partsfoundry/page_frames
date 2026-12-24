@@ -1,24 +1,24 @@
 Falsifies `page_frames::verification::an_allocated_frame_is_aligned_and_in_range`.
 
 The defect: the bitmap index is added to the base without being scaled to an address, dropping
-the `* FRAME_BYTES`. Index and address are both `u64`-shaped here and the expression type-checks
-either way; at index zero the two agree, which is the case a first smoke test exercises.
+the `* FRAME_BYTES`. The index and `self.base.get()` are both `u64`, so the expression inside
+`PhysicalMemoryAddress::new` type-checks either way; at index zero the two agree, which is the case a first smoke test exercises.
 
-Expected to fail: the harness's `assert!(f.physical_address().is_multiple_of(FRAME_BYTES))`, for any index
+Expected to fail: the harness's `assert!(f.physical_address().get().is_multiple_of(FRAME_BYTES))`, for any index
 other than zero, where `alloc` returns an address inside the first frame of the region rather
 than the frame it reserved the bit for.
 
-Region: 1 src/lib.rs PageFrameAllocator::alloc sha256:dc13f99ab47f4b333ac247ba7f5c0f728a2959951cf27465af2cbd530e2ec9ce
+Region: 1 src/lib.rs PageFrameAllocator::alloc sha256:0da39f3166060cb5f2648e37468f9ad91f02c02d9cd31021cf87cc235870427d
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -268,7 +268,7 @@
+@@ -285,7 +285,7 @@
          self.set(i, true);
          self.used += 1;
          self.hint = i + 1;
--        Some(PageFrame(self.base + i as u64 * FRAME_BYTES))
-+        Some(PageFrame(self.base + i as u64))
+-        Some(self.frame_at(i))
++        Some(PageFrame(PhysicalMemoryAddress::new(self.base.get() + i as u64)))
      }
  
      /// Allocate `count` **physically contiguous** frames, and return the first.

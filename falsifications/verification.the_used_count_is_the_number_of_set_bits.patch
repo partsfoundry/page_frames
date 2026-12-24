@@ -7,17 +7,17 @@ never reads.
 Expected to fail: the harness's `assert_eq!(allocator.used, set_bits)`, on a run of two or more frames.
 `Stats::free` then reports frames that are not free, which the kernel prints and a test boots on.
 
-Region: 1 src/lib.rs PageFrameAllocator::alloc_contiguous sha256:2c10edc221c4d45e286c347a3d0ea5f5b59836ea9d4b47ee8a236842edc85801
+Region: 1 src/lib.rs PageFrameAllocator::alloc_contiguous sha256:6bef16a5f0d55117ccd4b621e421f1c374f590edbe59026da4bedfb2a5f51ce4
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -305,7 +305,7 @@
+@@ -322,7 +322,7 @@
                  for j in run_start..run_start + count {
                      self.set(j, true);
                  }
 -                self.used += count;
 +                self.used += 1;
-                 return Some(PageFrame(self.base + run_start as u64 * FRAME_BYTES));
+                 return Some(self.frame_at(run_start));
              }
          }

@@ -9,15 +9,15 @@ that frame, which begins below `start`; a range ending partway into a frame free
 which ends past `start + bytes`. That is a frame only partly inside a usable region becoming
 allocatable.
 
-Region: 1 src/lib.rs PageFrameAllocator::mark_free sha256:e16c8a54c5a270d2c7461449a343102c2d471f8ffa465d2dbdb2a0002ecbe04a
+Region: 1 src/lib.rs PageFrameAllocator::mark_free sha256:b56516de1a7153c4a9c290c4533834a60ba695e37671a2beefbdeb0f11af3026
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -232,7 +232,7 @@
+@@ -249,7 +249,7 @@
      /// the allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
      /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
-     pub fn mark_free(&mut self, start: u64, bytes: u64) {
+     pub fn mark_free(&mut self, start: PhysicalMemoryAddress, bytes: u64) {
 -        for i in self.whole_frames_in(start, bytes) {
 +        for i in self.page_frame_range(start, bytes) {
              if self.is_index_used(i) {

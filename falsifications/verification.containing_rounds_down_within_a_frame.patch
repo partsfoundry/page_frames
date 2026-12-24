@@ -1,26 +1,27 @@
 Falsifies `page_frames::verification::containing_rounds_down_within_a_frame`.
 
-The defect: the round-down is written as a mask that forgets the minus one, `physical_address & !FRAME_BYTES`
-in place of `physical_address - physical_address % FRAME_BYTES`. The mask spelling is the one most allocators use and it
+The defect: the round-down is written as a mask that forgets the minus one,
+`physical_address.get() & !FRAME_BYTES` in place of
+`physical_address.get() - physical_address.get() % FRAME_BYTES`. The mask spelling is the one most allocators use and it
 is correct with `!(FRAME_BYTES - 1)`; dropped, it clears bit 12 alone and leaves the low twelve
 bits of the address in the frame number. It still answers at or below `physical_address`, so the second of
 the three assertions holds and only the alignment one catches it.
 
-Expected to fail: the harness's `assert!(f.physical_address().is_multiple_of(FRAME_BYTES))`, for any address
+Expected to fail: the harness's `assert!(f.physical_address().get().is_multiple_of(FRAME_BYTES))`, for any address
 that is not already frame-aligned, where a frame number would carry an offset into itself and
 two distinct addresses in one frame would name two different frames.
 
-Region: 1 src/lib.rs PageFrame::containing sha256:24b92b2a941d7171242e15ce85f662ee21824ade000f670be9f075bf8710a66d
+Region: 1 src/lib.rs PageFrame::containing sha256:93e50af8e67e3c41846953944d2a0789ec49ace333f1a0ce64e482060a70ab57
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -79,7 +79,7 @@
-     /// The frame containing `physical_address`, rounding down.
+@@ -94,7 +94,7 @@
      #[must_use]
-     pub const fn containing(physical_address: u64) -> Self {
--        PageFrame(physical_address - physical_address % FRAME_BYTES)
-+        PageFrame(physical_address & !FRAME_BYTES)
+     pub const fn containing(physical_address: PhysicalMemoryAddress) -> Self {
+         PageFrame(PhysicalMemoryAddress::new(
+-            physical_address.get() - physical_address.get() % FRAME_BYTES,
++            physical_address.get() & !FRAME_BYTES,
+         ))
      }
  
-     /// The physical address of this frame's first byte.

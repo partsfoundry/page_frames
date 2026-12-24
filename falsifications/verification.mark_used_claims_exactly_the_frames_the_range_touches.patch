@@ -7,13 +7,13 @@ as a harmless simplification of the arithmetic next to it, and it is exactly the
 Expected to fail: the harness's `assert_eq!(allocator.is_index_used(i), touched)`, on a range that ends mid-frame.
 In the kernel that hands out the tail of the image, the frame its last byte shares with free memory.
 
-Region: 1 src/lib.rs PageFrameAllocator::page_frame_range sha256:94615c39f5187c26ad4780f7d83b99b364e7916919ca0101a19c8e7656c7159c
+Region: 1 src/lib.rs PageFrameAllocator::page_frame_range sha256:ece216a3af78f9a2d2aa88e4a993aa95d4a090b429380da9aacde7a77888b854
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -495,7 +495,7 @@
-         let last = (start.saturating_add(bytes)).saturating_sub(self.base);
+@@ -556,7 +556,7 @@
+         let last = (start.saturating_add(bytes)).saturating_sub(base);
  
          let lo = (first / FRAME_BYTES) as usize;
 -        let hi = (last.div_ceil(FRAME_BYTES) as usize).min(self.total);

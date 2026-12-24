@@ -11,7 +11,7 @@ Region: 1 src/lib.rs PageFrameAllocator::alloc_contiguous sha256:38d6df25d141720
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -302,7 +302,7 @@
+@@ -319,7 +319,7 @@
  
              run += 1;
              if run == count {

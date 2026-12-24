@@ -11,12 +11,12 @@ frame is free; the counterexample is a bitmap where the frame allocated is the o
 the wrapped scan hands it straight back. That is the double-allocation address-space isolation
 rests on.
 
-Region: 1 src/lib.rs PageFrameAllocator::alloc sha256:890f3d5a10cd582ce3a53fa802b1a0d89dc112a8b21569ffaf71158f86945b69
+Region: 1 src/lib.rs PageFrameAllocator::alloc sha256:eee946b722614761ac183001cbcab46c5d47276b9c29c90406b8dabaae4075cf
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -265,7 +265,7 @@
+@@ -282,7 +282,7 @@
              .chain(0..self.hint)
              .find(|&i| !self.is_index_used(i))?;
  
@@ -24,4 +24,4 @@ diff --git a/src/lib.rs b/src/lib.rs
 +        self.set(i, false);
          self.used += 1;
          self.hint = i + 1;
-         Some(PageFrame(self.base + i as u64 * FRAME_BYTES))
+         Some(self.frame_at(i))

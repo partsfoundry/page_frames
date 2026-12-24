@@ -6,6 +6,10 @@ sentence beside it.
 ## Unreleased
 
 - First version.
+- Every physical address is a `memory_address_kinds::PhysicalMemoryAddress` in place of a `u64`,
+  so that a virtual or a device address cannot name a frame. A caller wraps with
+  `PhysicalMemoryAddress::new` and unwraps with `get`. `PageFrame`'s `Debug` output prints the
+  address in hexadecimal. The crate now depends on `memory_address_kinds`.
 
 ## BUGS
 

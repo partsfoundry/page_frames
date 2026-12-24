@@ -21,7 +21,7 @@ The crate is not on crates.io: `Cargo.toml` sets `publish = false`, so `cargo ad
 cannot find it. Depend on it by Git instead:
 
 ```sh
-cargo add --git https://github.com/partsfoundry/page_frames
+cargo add --git https://github.com/partsfoundry/page_frames --rev <full commit hash>
 ```
 
 To build an address, depend on `memory_address_kinds` too, with this line under `[dependencies]`
@@ -31,8 +31,9 @@ in your `Cargo.toml`:
 memory_address_kinds = { version = "0.1.0-pre.1", git = "https://github.com/partsfoundry/memory_address_kinds", rev = "708ac40ed8bbff77d27d8727938f4d90e5e0404d" }
 ```
 
-Name that commit, because another one gives a different `PhysicalMemoryAddress` type that does not
-match the one this crate takes.
+Use the `memory_address_kinds` commit that `Cargo.toml` names at the `page_frames` commit you pin.
+Another one gives a different `PhysicalMemoryAddress` type that does not match the one this crate
+takes.
 
 `cargo doc --open` builds the documentation. docs.rs has no page for this crate until its first
 release.

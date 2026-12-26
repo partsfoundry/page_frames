@@ -24,6 +24,20 @@ fn everything_starts_used() {
 }
 
 #[test]
+#[should_panic(expected = "base must be frame-aligned")]
+fn new_refuses_an_unaligned_base() {
+    let mut bits = [0u8; 8];
+    let _ = PageFrameAllocator::new(PhysicalMemoryAddress::new(BASE.get() + 1), 64, &mut bits);
+}
+
+#[test]
+#[should_panic(expected = "bitmap too small")]
+fn new_refuses_a_bitmap_that_is_too_small() {
+    let mut bits = [0u8; 7];
+    let _ = PageFrameAllocator::new(BASE, 64, &mut bits);
+}
+
+#[test]
 fn alloc_hands_out_distinct_frames() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);

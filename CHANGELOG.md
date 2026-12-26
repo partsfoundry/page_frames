@@ -10,6 +10,9 @@ sentence beside it.
   so that a virtual or a device address cannot name a frame. A caller wraps with
   `PhysicalMemoryAddress::new` and unwraps with `get`. `PageFrame`'s `Debug` output prints the
   address in hexadecimal. The crate now depends on `memory_address_kinds`.
+- `memory_address_kinds` is pinned by its release tag `v0.1.0-pre.1` in place of a commit. A caller
+  that pins it by `rev` must name the same `tag`, because Cargo reads the two as different sources
+  and the address types do not match.
 
 ## BUGS
 

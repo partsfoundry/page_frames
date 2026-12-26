@@ -28,12 +28,12 @@ To build an address, depend on `memory_address_kinds` too, with this line under 
 in your `Cargo.toml`:
 
 ```toml
-memory_address_kinds = { version = "0.1.0-pre.1", git = "https://github.com/partsfoundry/memory_address_kinds", rev = "708ac40ed8bbff77d27d8727938f4d90e5e0404d" }
+memory_address_kinds = { version = "0.1.0-pre.1", git = "https://github.com/partsfoundry/memory_address_kinds", tag = "v0.1.0-pre.1" }
 ```
 
-Use the `memory_address_kinds` commit that `Cargo.toml` names at the `page_frames` commit you pin.
-Another one gives a different `PhysicalMemoryAddress` type that does not match the one this crate
-takes.
+Use the `memory_address_kinds` release tag that `Cargo.toml` names at the `page_frames` commit
+you pin. Another tag, or a `rev` of the same commit, gives a different `PhysicalMemoryAddress` type
+that does not match the one this crate takes.
 
 `cargo doc --open` builds the documentation. docs.rs has no page for this crate until its first
 release.

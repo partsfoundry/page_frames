@@ -30,7 +30,7 @@ neither requires nor forbids it.
   there holds the pull request like the rest. Its license, `(MIT OR Apache-2.0) AND` the
   National Center for Supercomputing Applications (NCSA) license, needs no `deny.toml` exception
   while `fuzz/` is a workspace of its own, because the supply-chain job reads the crate's manifest only.
-  This repository has no `fuzz/` directory, so this standing approval does not apply here.
+  This repository has no `fuzz/` directory yet; the approval applies to a pull request that adds one.
 
 ## Running the gates locally
 
@@ -54,8 +54,9 @@ cargo kani
 
 The shared helper `falsify.py` in
 [partsfoundry/crate-workflows](https://github.com/partsfoundry/crate-workflows) checks the form of
-every falsification patch and replays it. Clone that repository beside this one and run these from
-this repository's top directory:
+every falsification patch and replays it. It needs a Linux host; on another host, run it in the
+container that the `Dockerfile` of that repository builds. Clone that repository beside this one
+and run these from this repository's top directory:
 
 ```sh
 python3 ../crate-workflows/helpers/falsify.py --manifest-path Cargo.toml --check --exact-patches --require-regions

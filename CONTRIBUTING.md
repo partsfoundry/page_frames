@@ -2,7 +2,8 @@
 
 Issues first: the bug report and feature request forms are the front door, and blank issues are
 off so a report lands in a shape somebody can act on. Changes go through pull requests; the
-shared workflows are the gate, and a red job names its own fix.
+[shared workflows](https://github.com/partsfoundry/crate-workflows) are the gate, and a red job
+names its own fix.
 
 ## Who contributes
 
@@ -14,7 +15,7 @@ neither requires nor forbids it.
 ## What the gates will ask of a change
 
 - The crate stays `no_std`-friendly, dual licensed `MIT OR Apache-2.0`, and free of vocabulary
-  from any other tree (the `standalone` job reads for it).
+  from any other tree (the `standalone` job of the shared `check` workflow reads for it).
 - A proof harness carries a falsification patch, or a reason of at least 200 characters that it
   cannot.
 - A dependency new to the graph holds the pull request until a maintainer approves it, and so does a
@@ -29,3 +30,37 @@ neither requires nor forbids it.
   there holds the pull request like the rest. Its license, `(MIT OR Apache-2.0) AND` the
   National Center for Supercomputing Applications (NCSA) license, needs no `deny.toml` exception
   while `fuzz/` is a workspace of its own, because the supply-chain job reads the crate's manifest only.
+  This repository has no `fuzz/` directory, so this standing approval does not apply here.
+
+## Running the gates locally
+
+The [shared workflows](https://github.com/partsfoundry/crate-workflows) run on every pull request:
+the `check` workflow runs formatting, clippy, host tests, coverage, the standalone checks and
+supply-chain checks, and the `proofs` workflow runs Kani and replays every falsification patch.
+[docs/reusable-workflows.md](https://github.com/partsfoundry/crate-workflows/blob/main/docs/reusable-workflows.md)
+names each job. To run the main gates from the top directory of a checkout, with the Rust toolchain
+and three bare-metal targets from the README, `cargo-deny` and Kani installed:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+for target in x86_64-unknown-none aarch64-unknown-none-softfloat riscv64imac-unknown-none-elf; do
+    cargo clippy --target "$target" --lib -- -D warnings
+done
+cargo test
+cargo deny --config deny.toml --all-features check advisories bans licenses sources
+cargo kani
+```
+
+The shared helper `falsify.py` in
+[partsfoundry/crate-workflows](https://github.com/partsfoundry/crate-workflows) checks the form of
+every falsification patch and replays it. Clone that repository beside this one and run these from
+this repository's top directory:
+
+```sh
+python3 ../crate-workflows/helpers/falsify.py --manifest-path Cargo.toml --check --exact-patches --require-regions
+python3 ../crate-workflows/helpers/falsify.py --manifest-path Cargo.toml
+```
+
+The shared workflows also run prose, naming, link and spelling checks; a red job names the helper
+and the fix.

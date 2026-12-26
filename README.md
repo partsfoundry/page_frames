@@ -36,7 +36,7 @@ you pin. Another tag, or a `rev` of the same commit, gives a different `Physical
 that does not match the one this crate takes.
 
 `cargo doc --open` builds the documentation. docs.rs has no page for this crate until its first
-release.
+release on crates.io.
 
 ## EXAMPLES
 

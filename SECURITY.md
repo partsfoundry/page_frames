@@ -13,7 +13,7 @@ that contradicts a harness is also a bug in the harness, and both halves are int
 
 ## Supported versions
 
-No release exists yet: the crate is unpublished and `Cargo.toml` sets `publish = false`. After the
-first release, the newest release is supported. Dependabot proposes the crate's dependencies
+The newest release is supported, and a tagged pre-release counts as one. No version is on
+crates.io yet: `Cargo.toml` sets `publish = false`. Dependabot proposes the crate's dependencies
 weekly, 7 days after each release and a security fix at once, so a fix lands as a version bump you
 can take.

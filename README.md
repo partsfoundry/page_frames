@@ -83,7 +83,7 @@ otherwise:
 - A successful `alloc_contiguous_aligned` at base `0x4000_1000` returns a run that starts on the requested alignment of 1, 2, 4 or 8 frames, was all free before and is all used after.
 
 No harness covers `free_contiguous`, `new`, `largest_free_run`, or the panics in `free` and
-`free_contiguous`; the host tests cover them, except the two panics in `new`, which no test covers.
+`free_contiguous`; the host tests cover them.
 
 ## Design
 

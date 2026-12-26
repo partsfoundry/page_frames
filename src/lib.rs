@@ -4,11 +4,10 @@
 //! tests run on the host. It is a bitmap and not a free list because a device doing DMA needs
 //! contiguous runs and because a bitmap tests on the host without an operating system.
 //!
-//! Name: ratified 2026-08-23 (calef, a kernel-dependency crate naming review). Renamed from
-//! `frames`, which collided with a compositor's own use of "frame" for a rendered screen
-//! update. The page frame this crate hands out is also what a kernel names its capability for a
-//! page of memory. This crate is the physical-page allocator that backs those page
-//! frames.
+//! Name: ratified 2026-08-23. This name is settled. The crate is named `page_frames` rather than
+//! `frames`, which collided with a compositor's own use of "frame" for a rendered screen update.
+//! The page frame this crate hands out is also what a kernel names its capability for a page of
+//! memory. This crate is the physical-page allocator that backs those page frames.
 //!
 //! The allocator owns every frame inside its span, and its bitmap records one bit per frame, used
 //! or free, not how a frame became used. A frame an allocation returned reads used, and so does a
@@ -29,7 +28,7 @@ const _: () = assert!(usize::BITS >= 64, "page_frames needs a 64-bit usize");
 /// 4 KiB. The unit the memory management unit (MMU) translates in, so it is the unit we
 /// allocate in.
 ///
-/// Name: ratified 2026-11-20 (UTC).
+/// Name: ratified 2026-11-20. This name is settled.
 pub const FRAME_BYTES: u64 = 4096;
 
 /// A physical address, guaranteed frame-aligned.
@@ -67,7 +66,7 @@ impl PageFrame {
     /// # Panics
     /// If `physical_address` is not frame-aligned.
     ///
-    /// Name: ratified 2026-11-20 (UTC).
+    /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
     pub const fn from_physical_address(physical_address: PhysicalMemoryAddress) -> Self {
         assert!(
@@ -80,7 +79,7 @@ impl PageFrame {
     /// The frame at `physical_address`, or `None` when it is not frame-aligned: the fallible form
     /// of [`from_physical_address`](Self::from_physical_address), for a caller that holds an address it has not checked.
     ///
-    /// Name: ratified 2026-11-20 (UTC).
+    /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
     pub const fn try_aligned(physical_address: PhysicalMemoryAddress) -> Option<Self> {
         if physical_address.get().is_multiple_of(FRAME_BYTES) {
@@ -100,7 +99,7 @@ impl PageFrame {
 
     /// The physical address of this frame's first byte.
     ///
-    /// Name: ratified 2026-11-20 (UTC).
+    /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
     pub const fn physical_address(self) -> PhysicalMemoryAddress {
         self.0
@@ -119,7 +118,7 @@ pub struct Stats {
 impl Stats {
     /// Frames currently available: `frames - used_frames`.
     ///
-    /// Name: ratified 2026-11-20 (UTC).
+    /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
     pub fn free_frames(&self) -> usize {
         self.frames - self.used_frames
@@ -176,7 +175,7 @@ pub struct PageFrameAllocator<'a> {
 impl<'a> PageFrameAllocator<'a> {
     /// Bytes of bitmap needed to track `frames` frames.
     ///
-    /// Name: provisional, minted 2026-12-09 (UTC) by lane/bytes-quantity-words.
+    /// Name: provisional. The name may still change.
     #[must_use]
     pub const fn bitmap_size_bytes(frames: usize) -> usize {
         frames.div_ceil(8)
@@ -193,7 +192,7 @@ impl<'a> PageFrameAllocator<'a> {
     /// How many frames `span_size_bytes` touch, rounding a partial frame at the end up: the count a
     /// bitmap must track to reach the end of the span.
     ///
-    /// Name: ratified 2026-11-20 (UTC).
+    /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
     pub const fn page_frames_covering(span_size_bytes: u64) -> usize {
         span_size_bytes.div_ceil(FRAME_BYTES) as usize
@@ -345,7 +344,7 @@ impl<'a> PageFrameAllocator<'a> {
     /// bitmap, every count and alignments of 1, 2, 4 and 8 frames; the sixteen-frame `GICv3`
     /// pending table above is outside it.
     ///
-    /// Name: provisional, minted 2026-12-01 (UTC) by milestone/1068-gicv3-its.
+    /// Name: provisional. The name may still change.
     #[must_use = "a dropped run stays marked used and is leaked"]
     pub fn alloc_contiguous_aligned(
         &mut self,
@@ -462,8 +461,8 @@ impl<'a> PageFrameAllocator<'a> {
     /// the run reaches past the frames the allocator owns, and when any frame of it is already
     /// free. All are the same kernel bugs [`free`](Self::free) refuses.
     ///
-    /// Name: provisional, minted 2026-11-22 (UTC) by lane 1103-finish-review. The partner of
-    /// `alloc_contiguous`, as `free` is of `alloc`.
+    /// Name: provisional. The name may still change. The partner of `alloc_contiguous`, as `free`
+    /// is of `alloc`.
     pub fn free_contiguous(&mut self, first: PageFrame, count: usize) {
         if count == 0 {
             return;

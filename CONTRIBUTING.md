@@ -54,9 +54,10 @@ cargo kani
 
 The shared helper `falsify.py` in
 [partsfoundry/crate-workflows](https://github.com/partsfoundry/crate-workflows) checks the form of
-every falsification patch and replays it. It needs a Linux host; on another host, run it in the
-container that the `Dockerfile` of that repository builds. Clone that repository beside this one
-and run these from this repository's top directory:
+every falsification patch and replays it. It needs a Linux host. On another host, the container that
+the `Dockerfile` of that repository builds can run the first command below; the second also needs
+Rust and Kani, which that image does not carry. Clone that repository beside this one and run these
+from this repository's top directory:
 
 ```sh
 python3 ../crate-workflows/helpers/falsify.py --manifest-path Cargo.toml --check --exact-patches --require-regions

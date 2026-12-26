@@ -5,6 +5,8 @@ sentence beside it.
 
 ## Unreleased
 
+## 0.1.0-pre.1 (2026-12-26)
+
 - First version.
 - Every physical address is a `memory_address_kinds::PhysicalMemoryAddress` in place of a `u64`,
   so that a virtual or a device address cannot name a frame. A caller wraps with

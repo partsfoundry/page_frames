@@ -1,6 +1,6 @@
 [package]
 name = "page_frames"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 edition = "2024"
 rust-version = "1.87"
 description = "A physical page frame allocator over a borrowed bitmap, where every frame starts used, mark_free declares the ranges that are RAM, and a caller frees only frames an allocation returned"

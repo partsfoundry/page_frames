@@ -9,9 +9,12 @@ sentence beside it.
   stays, and a caller can no longer build a snapshot whose `free_frames` underflows.
 - `PageFrame::try_aligned` returns `Result<PageFrame, PhysicalAddressError>` in place of
   `Option<PageFrame>`, and `PhysicalAddressError` says `address is not frame-aligned`.
-- `alloc_contiguous` and `alloc_contiguous_aligned` return `Result<PageFrame, AllocateError>` in
-  place of `Option<PageFrame>`, and `AllocateError` names `OutOfMemory`, `ZeroFrames`,
-  `RequestTooLarge`, `AlignmentNotPowerOfTwo` and `AlignmentOverflow`.
+- `allocate_contiguous` and `allocate_contiguous_aligned` return
+  `Result<PageFrame, AllocateError>` in place of `Option<PageFrame>`, and `AllocateError` names
+  `OutOfMemory`, `ZeroFrames`, `RequestTooLarge`, `AlignmentNotPowerOfTwo` and `AlignmentOverflow`.
+- `alloc`, `alloc_contiguous` and `alloc_contiguous_aligned` are `allocate`,
+  `allocate_contiguous` and `allocate_contiguous_aligned`, and `mark_free` and `mark_used` name
+  their length `size_bytes`.
 
 ## 0.1.0-pre.1 (2026-12-26)
 

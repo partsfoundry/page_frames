@@ -1,23 +1,29 @@
 Falsifies `page_frames::verification::the_used_count_is_the_number_of_set_bits`.
 
-The defect: `alloc_contiguous` counts one frame used for a run of `count`. It reads as a
+The defect: `allocate_contiguous` counts one frame used for a run of `count`. It reads as a
 bookkeeping slip, and every allocator harness but this one builds the struct with a counter it
 never reads.
 
 Expected to fail: the harness's `assert_eq!(allocator.used, set_bits)`, on a run of two or more frames.
-`Stats::free` then reports frames that are not free, which the kernel prints and a test boots on.
+`Stats::free_frames` then reports frames that are not free, which the kernel prints and a test boots on.
 
-Region: 1 src/lib.rs PageFrameAllocator::alloc_contiguous sha256:6bef16a5f0d55117ccd4b621e421f1c374f590edbe59026da4bedfb2a5f51ce4
+Region: 1 src/lib.rs PageFrameAllocator::allocate_contiguous sha256:5cc0c5fb6c1ea4cf18a44b0e8665343760b74c893c7c9d36dd0455b2321d1504
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -322,7 +322,7 @@
+@@ -406,13 +406,13 @@
+                 run_start = i + 1;
+                 continue;
+             }
+ 
+             run += 1;
+             if run == count {
                  for j in run_start..run_start + count {
                      self.set(j, true);
                  }
 -                self.used += count;
 +                self.used += 1;
-                 return Some(self.frame_at(run_start));
+                 return Ok(self.frame_at(run_start));
              }
          }

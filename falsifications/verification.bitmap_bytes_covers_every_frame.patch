@@ -9,13 +9,13 @@ Expected to fail: the harness's `assert!(bitmap_size_bytes(frames) * 8 >= frames
 count not a multiple of eight, where the last few frames have no bit and `get`/`set` index past
 the end of the bitmap.
 
-Region: 1 src/lib.rs PageFrameAllocator::bitmap_size_bytes sha256:7af7621bd01f6da50bbc49c18324ddb14435ae88d176188b76e65ea6ae667299
+Region: 1 src/lib.rs PageFrameAllocator::bitmap_size_bytes sha256:ef7a586e7e80798b787902d63800174c5cbb5659ae7cbe0c28731f16fec5a166
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -178,7 +178,7 @@
-     /// Name: provisional. The name may still change.
+@@ -257,7 +257,7 @@
+     /// Name: ratified 2026-12-27 (UTC). This name is settled.
      #[must_use]
      pub const fn bitmap_size_bytes(frames: usize) -> usize {
 -        frames.div_ceil(8)

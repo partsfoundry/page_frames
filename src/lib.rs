@@ -129,7 +129,7 @@ impl PageFrame {
 /// A snapshot of an allocator's occupancy, from [`PageFrameAllocator::stats`]. The counts are
 /// private and read through [`frames`](Self::frames), [`used_frames`](Self::used_frames) and
 /// [`free_frames`](Self::free_frames).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Stats {
     frames: usize,
     used_frames: usize,
@@ -249,6 +249,18 @@ pub struct PageFrameAllocator<'a> {
     /// Where the next linear scan starts. Purely an optimization; correctness does not
     /// depend on it.
     hint: usize,
+}
+
+impl core::fmt::Debug for PageFrameAllocator<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("PageFrameAllocator")
+            .field("base", &self.base)
+            .field("total", &self.total)
+            .field("used", &self.used)
+            .field("hint", &self.hint)
+            .finish()
+    }
 }
 
 impl<'a> PageFrameAllocator<'a> {

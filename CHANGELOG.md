@@ -15,6 +15,8 @@ sentence beside it.
 - `alloc`, `alloc_contiguous` and `alloc_contiguous_aligned` are `allocate`,
   `allocate_contiguous` and `allocate_contiguous_aligned`, and `mark_free` and `mark_used` name
   their length `size_bytes`.
+- `Stats` implements `Hash`, and `PageFrameAllocator` implements `Debug` over its base, total,
+  used and hint fields.
 
 ## 0.1.0-pre.1 (2026-12-26)
 

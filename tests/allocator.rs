@@ -24,6 +24,35 @@ fn everything_starts_used() {
 }
 
 #[test]
+fn stats_can_key_a_set() {
+    let mut bits = [0u8; 8];
+    let a = allocator(&mut bits);
+    let stats = a.stats();
+    let mut set = std::collections::HashSet::new();
+    set.insert(stats);
+    assert!(set.contains(&stats));
+    assert!(set.contains(&a.stats()));
+}
+
+#[test]
+fn an_allocator_prints_its_four_fields() {
+    let mut bits = [0u8; 8];
+    let mut a = PageFrameAllocator::new(BASE, 64, &mut bits);
+    assert_eq!(
+        format!("{a:?}"),
+        "PageFrameAllocator { base: PhysicalMemoryAddress(0x40000000), total: 64, used: 64, hint: 0 }"
+    );
+
+    a.mark_free(BASE, 64 * FRAME_BYTES);
+    let frame = a.allocate().unwrap();
+    assert_eq!(frame.physical_address(), BASE);
+    assert_eq!(
+        format!("{a:?}"),
+        "PageFrameAllocator { base: PhysicalMemoryAddress(0x40000000), total: 64, used: 1, hint: 1 }"
+    );
+}
+
+#[test]
 fn stats_accessors_agree_with_free_frames() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);

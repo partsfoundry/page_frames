@@ -16,7 +16,7 @@ Region: 1 src/lib.rs PageFrameAllocator::allocate sha256:eee946b722614761ac18300
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -362,7 +362,7 @@
+@@ -374,7 +374,7 @@
              .chain(0..self.hint)
              .find(|&i| !self.is_index_used(i))?;
  

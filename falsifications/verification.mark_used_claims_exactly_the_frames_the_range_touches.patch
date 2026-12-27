@@ -12,7 +12,7 @@ Region: 1 src/lib.rs PageFrameAllocator::page_frame_range sha256:ece216a3af78f9a
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -556,7 +556,7 @@
+@@ -674,7 +674,7 @@
          let last = (start.saturating_add(bytes)).saturating_sub(base);
  
          let lo = (first / FRAME_BYTES) as usize;

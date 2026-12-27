@@ -56,11 +56,11 @@ assert_eq!(allocator.stats().free_frames(), 0); // nothing is free until someone
 allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES); // all of it is real RAM
 allocator.mark_used(BASE, 4 * FRAME_BYTES); // the first four frames hold the kernel image
 
-let frame = allocator.alloc().expect("60 frames are free");
+let frame = allocator.allocate().expect("60 frames are free");
 assert!(frame.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES);
 allocator.free(frame);
 
-let run = allocator.alloc_contiguous(8).expect("a run of 8 is free");
+let run = allocator.allocate_contiguous(8).expect("a run of 8 is free");
 allocator.free_contiguous(run, 8);
 assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
 ```
@@ -74,13 +74,13 @@ otherwise:
 - `bitmap_size_bytes` gives enough bytes for every frame count up to 2^40.
 - A frame's address and its bitmap index are inverses, for every aligned base and totals up to 2^20.
 - Two back-to-back allocations at base 0 never return the same frame.
-- Every frame `alloc` returns at base `0x4000_0000` lies on a frame boundary inside the allocator's span.
+- Every frame `allocate` returns at base `0x4000_0000` lies on a frame boundary inside the allocator's span.
 - `mark_free` frees only frames wholly inside its range, from an all-used bitmap, for every aligned base, start and length.
 - `mark_used` claims exactly the frames its range touches, from an all-free bitmap, for every aligned base, start and length.
-- After any one of `mark_free`, `mark_used`, `alloc`, `alloc_contiguous` or `free` at base 0, the
+- After any one of `mark_free`, `mark_used`, `allocate`, `allocate_contiguous` or `free` at base 0, the
   used count equals the number of set bits.
-- A successful `alloc_contiguous` at base 0 returns a run that was all free and is now all used.
-- A successful `alloc_contiguous_aligned` at base `0x4000_1000` returns a run that starts on the requested alignment of 1, 2, 4 or 8 frames, was all free before and is all used after.
+- A successful `allocate_contiguous` at base 0 returns a run that was all free and is now all used.
+- A successful `allocate_contiguous_aligned` at base `0x4000_1000` returns a run that starts on the requested alignment of 1, 2, 4 or 8 frames, was all free before and is all used after.
 
 No harness covers `free_contiguous`, `new`, `largest_free_run`, or the panics in `free` and
 `free_contiguous`; the host tests cover them.
@@ -154,7 +154,7 @@ successfully verified harnesses, 0 failures, 10 total.`
 
 ### Running one falsification patch
 
-The patch below makes `alloc` mark the frame it hands out as free, so the next allocation can
+The patch below makes `allocate` mark the frame it hands out as free, so the next allocation can
 return the same frame. Each patch `falsifications/verification.<name>.patch` replays the harness
 `verification::<name>`:
 
@@ -174,12 +174,12 @@ a message at run time.
 
 - `free` and `free_contiguous` cannot tell a frame an allocation returned from one `new` left used or
   `mark_used` reserved. Freeing such a frame does not panic, and a later allocation can return it.
-- `alloc_contiguous` takes no alignment beyond one frame, and `alloc_contiguous_aligned` accepts only a power-of-two alignment in frames; a device that needs any other alignment cannot ask for one.
+- `allocate_contiguous` takes no alignment beyond one frame, and `allocate_contiguous_aligned` accepts only a power-of-two alignment in frames; a device that needs any other alignment cannot ask for one.
 - The crate needs a 64-bit `usize`. The code casts a frame count and a bitmap index between `u64`
   and `usize`, and a `const` assertion refuses to build on a narrower target.
-- `alloc_contiguous` leaves the scan hint where it was, so the next `alloc` scans over the run's
+- `allocate_contiguous` leaves the scan hint where it was, so the next `allocate` scans over the run's
   frames before it finds a free one. The answer stays correct; only the scan is longer.
-- `largest_free_run` walks every frame, and `alloc_contiguous` stops at the first run it finds and
+- `largest_free_run` walks every frame, and `allocate_contiguous` stops at the first run it finds and
   walks every frame only when none is long enough.
 
 ## Minimum Rust version

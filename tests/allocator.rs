@@ -1,7 +1,7 @@
 //! Host tests for the frame allocator. No emulator, no hardware, milliseconds.
 
 use memory_address_kinds::PhysicalMemoryAddress;
-use page_frames::{FRAME_BYTES, PageFrame, PageFrameAllocator};
+use page_frames::{AllocateError, FRAME_BYTES, PageFrame, PageFrameAllocator};
 
 const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 
@@ -19,8 +19,66 @@ fn everything_starts_used() {
 
     // Memory is guilty until proven innocent. If this ever defaults to free, the
     // allocator will happily hand out the MMIO hole where the UART lives.
-    assert_eq!(a.stats().used_frames, 64);
+    assert_eq!(a.stats().used_frames(), 64);
     assert_eq!(a.stats().free_frames(), 0);
+}
+
+#[test]
+fn stats_can_key_a_set() {
+    let mut bits = [0u8; 8];
+    let a = allocator(&mut bits);
+    let stats = a.stats();
+    let mut set = std::collections::HashSet::new();
+    set.insert(stats);
+    assert!(set.contains(&stats));
+    assert!(set.contains(&a.stats()));
+}
+
+#[test]
+fn an_allocator_prints_its_four_fields() {
+    let mut bits = [0u8; 8];
+    let mut a = PageFrameAllocator::new(BASE, 64, &mut bits);
+    assert_eq!(
+        format!("{a:?}"),
+        "PageFrameAllocator { base: PhysicalMemoryAddress(0x40000000), total: 64, used: 64, hint: 0 }"
+    );
+
+    a.mark_free(BASE, 64 * FRAME_BYTES);
+    let frame = a.allocate().unwrap();
+    assert_eq!(frame.physical_address(), BASE);
+    assert_eq!(
+        format!("{a:?}"),
+        "PageFrameAllocator { base: PhysicalMemoryAddress(0x40000000), total: 64, used: 1, hint: 1 }"
+    );
+}
+
+#[test]
+fn stats_accessors_agree_with_free_frames() {
+    let mut bits = [0u8; 8];
+    let mut a = allocator(&mut bits);
+
+    let before = a.stats();
+    assert_eq!(before.frames(), 64);
+    assert_eq!(before.used_frames(), 0);
+    assert_eq!(before.free_frames(), 64);
+    assert_eq!(before.frames(), before.used_frames() + before.free_frames());
+
+    let f = a.allocate().unwrap();
+    let allocated = a.stats();
+    assert_eq!(allocated.frames(), 64);
+    assert_eq!(allocated.used_frames(), 1);
+    assert_eq!(allocated.free_frames(), 63);
+    assert_eq!(
+        allocated.frames(),
+        allocated.used_frames() + allocated.free_frames()
+    );
+
+    a.free(f);
+    let freed = a.stats();
+    assert_eq!(freed.frames(), 64);
+    assert_eq!(freed.used_frames(), 0);
+    assert_eq!(freed.free_frames(), 64);
+    assert_eq!(freed.frames(), freed.used_frames() + freed.free_frames());
 }
 
 #[test]
@@ -43,7 +101,7 @@ fn alloc_hands_out_distinct_frames() {
     let mut a = allocator(&mut bits);
 
     let mut seen = Vec::new();
-    while let Some(f) = a.alloc() {
+    while let Some(f) = a.allocate() {
         assert!(!seen.contains(&f), "handed out {f:?} twice");
         assert_eq!(
             f.physical_address().get() % FRAME_BYTES,
@@ -62,13 +120,17 @@ fn free_returns_a_frame_to_the_pool() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    let f = a.alloc().unwrap();
-    assert_eq!(a.stats().used_frames, 1);
+    let f = a.allocate().unwrap();
+    assert_eq!(a.stats().used_frames(), 1);
 
     a.free(f);
-    assert_eq!(a.stats().used_frames, 0);
+    assert_eq!(a.stats().used_frames(), 0);
 
-    assert_eq!(a.alloc(), Some(f), "should reuse the frame we just freed");
+    assert_eq!(
+        a.allocate(),
+        Some(f),
+        "should reuse the frame we just freed"
+    );
 }
 
 #[test]
@@ -77,7 +139,7 @@ fn double_free_panics() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    let f = a.alloc().unwrap();
+    let f = a.allocate().unwrap();
     a.free(f);
     a.free(f);
 }
@@ -107,7 +169,7 @@ fn mark_used_claims_partially_covered_frames() {
     a.mark_used(BASE, FRAME_BYTES + 1);
 
     assert_eq!(
-        a.stats().used_frames,
+        a.stats().used_frames(),
         2,
         "must claim BOTH frames, not just the full one"
     );
@@ -117,7 +179,7 @@ fn mark_used_claims_partially_covered_frames() {
     // assertions below and does not hang the run.
     let mut handed_out = Vec::new();
     for _ in 0..64 {
-        let Some(f) = a.alloc() else { break };
+        let Some(f) = a.allocate() else { break };
         handed_out.push(f.physical_address().get());
     }
     assert!(!handed_out.contains(&BASE.get()), "handed out frame 0");
@@ -138,7 +200,7 @@ fn mark_used_of_an_unaligned_start_claims_the_frame_it_starts_in() {
         FRAME_BYTES,
     );
 
-    assert_eq!(a.stats().used_frames, 2, "must claim frames 2 and 3");
+    assert_eq!(a.stats().used_frames(), 2, "must claim frames 2 and 3");
 }
 
 #[test]
@@ -156,7 +218,7 @@ fn mark_used_is_idempotent() {
     // The kernel image, the DTB, and the bitmap can overlap. Reserving a frame twice
     // must not corrupt the used count, or the allocator's accounting drifts and the
     // "free memory" number in the banner becomes a lie.
-    assert_eq!(a.stats().used_frames, 4);
+    assert_eq!(a.stats().used_frames(), 4);
 }
 
 #[test]
@@ -172,7 +234,7 @@ fn regions_outside_our_range_are_ignored() {
         FRAME_BYTES,
     ); // above our top
 
-    assert_eq!(a.stats().used_frames, 0);
+    assert_eq!(a.stats().used_frames(), 0);
 }
 
 // --- mark_free rounds inward, the mirror of mark_used ---
@@ -240,7 +302,7 @@ fn mark_free_of_a_region_smaller_than_a_frame_frees_nothing() {
     );
 
     assert_eq!(a.stats().free_frames(), 0);
-    assert_eq!(a.alloc(), None);
+    assert_eq!(a.allocate(), None);
 }
 
 #[test]
@@ -273,8 +335,8 @@ fn alloc_contiguous_returns_adjacent_frames() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    let first = a.alloc_contiguous(4).unwrap();
-    assert_eq!(a.stats().used_frames, 4);
+    let first = a.allocate_contiguous(4).unwrap();
+    assert_eq!(a.stats().used_frames(), 4);
 
     for i in 0..4u64 {
         let f = PageFrame::from_physical_address(PhysicalMemoryAddress::new(
@@ -301,7 +363,7 @@ fn alloc_contiguous_skips_a_fragmented_gap() {
         FRAME_BYTES,
     );
 
-    let first = a.alloc_contiguous(4).unwrap();
+    let first = a.allocate_contiguous(4).unwrap();
     assert_eq!(
         first.physical_address(),
         PhysicalMemoryAddress::new(BASE.get() + 4 * FRAME_BYTES),
@@ -323,8 +385,8 @@ fn alloc_contiguous_fails_when_no_run_is_long_enough() {
         );
     }
 
-    assert_eq!(a.alloc_contiguous(2), None);
-    assert!(a.alloc_contiguous(1).is_some());
+    assert_eq!(a.allocate_contiguous(2), Err(AllocateError::OutOfMemory));
+    assert!(a.allocate_contiguous(1).is_ok());
 }
 
 #[test]
@@ -332,9 +394,9 @@ fn alloc_contiguous_of_everything_works_exactly_once() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    assert!(a.alloc_contiguous(64).is_some());
+    assert!(a.allocate_contiguous(64).is_ok());
     assert_eq!(a.stats().free_frames(), 0);
-    assert_eq!(a.alloc_contiguous(1), None);
+    assert_eq!(a.allocate_contiguous(1), Err(AllocateError::OutOfMemory));
 }
 
 #[test]
@@ -345,13 +407,13 @@ fn alloc_contiguous_aligned_starts_on_the_boundary() {
     let mut a = PageFrameAllocator::new(base, 64, &mut bits);
     a.mark_free(base, 64 * FRAME_BYTES);
 
-    let first = a.alloc_contiguous_aligned(2, 16).unwrap();
+    let first = a.allocate_contiguous_aligned(2, 16).unwrap();
     assert_eq!(first.physical_address().get() % (16 * FRAME_BYTES), 0);
     assert_eq!(
         first.physical_address(),
         PhysicalMemoryAddress::new(BASE.get() + 16 * FRAME_BYTES)
     );
-    assert_eq!(a.stats().used_frames, 2);
+    assert_eq!(a.stats().used_frames(), 2);
     // Exactly the run is taken: both its frames, and neither neighbor.
     for (index, used) in [(14, false), (15, true), (16, true), (17, false)] {
         assert_eq!(
@@ -378,7 +440,7 @@ fn alloc_contiguous_aligned_skips_a_used_frame_inside_an_aligned_run() {
         FRAME_BYTES,
     );
 
-    let first = a.alloc_contiguous_aligned(4, 8).unwrap();
+    let first = a.allocate_contiguous_aligned(4, 8).unwrap();
     assert_eq!(
         first.physical_address(),
         PhysicalMemoryAddress::new(BASE.get() + 8 * FRAME_BYTES)
@@ -390,19 +452,94 @@ fn alloc_contiguous_aligned_refuses_what_it_cannot_place() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    assert_eq!(a.alloc_contiguous_aligned(1, 3), None, "not a power of two");
-    assert_eq!(a.alloc_contiguous_aligned(0, 1), None);
-    assert_eq!(a.alloc_contiguous_aligned(65, 1), None);
-    assert_eq!(a.alloc_contiguous_aligned(usize::MAX, 1), None);
     assert_eq!(
-        a.alloc_contiguous_aligned(1, 1 << 63),
-        None,
+        a.allocate_contiguous_aligned(1, 3),
+        Err(AllocateError::AlignmentNotPowerOfTwo),
+        "not a power of two"
+    );
+    assert_eq!(
+        a.allocate_contiguous_aligned(0, 1),
+        Err(AllocateError::ZeroFrames)
+    );
+    assert_eq!(
+        a.allocate_contiguous_aligned(65, 1),
+        Err(AllocateError::RequestTooLarge)
+    );
+    assert_eq!(
+        a.allocate_contiguous_aligned(usize::MAX, 1),
+        Err(AllocateError::RequestTooLarge)
+    );
+    assert_eq!(
+        a.allocate_contiguous_aligned(1, 1 << 63),
+        Err(AllocateError::AlignmentOverflow),
         "alignment in bytes overflows"
     );
-    assert_eq!(a.stats().used_frames, 0, "a refusal takes nothing");
+    assert_eq!(a.stats().used_frames(), 0, "a refusal takes nothing");
     // 64 frames hold exactly one aligned run of 64, and no second one.
-    assert!(a.alloc_contiguous_aligned(64, 64).is_some());
-    assert_eq!(a.alloc_contiguous_aligned(1, 1), None);
+    assert!(a.allocate_contiguous_aligned(64, 64).is_ok());
+    assert_eq!(
+        a.allocate_contiguous_aligned(1, 1),
+        Err(AllocateError::OutOfMemory)
+    );
+}
+
+#[test]
+fn allocate_error_names_each_refusal() {
+    let mut bits = [0u8; 8];
+    let mut a = allocator(&mut bits);
+
+    assert_eq!(a.allocate_contiguous(0), Err(AllocateError::ZeroFrames));
+    assert_eq!(
+        a.allocate_contiguous(65),
+        Err(AllocateError::RequestTooLarge)
+    );
+    assert_eq!(
+        a.allocate_contiguous_aligned(1, 3),
+        Err(AllocateError::AlignmentNotPowerOfTwo)
+    );
+    assert_eq!(
+        a.allocate_contiguous_aligned(1, 1 << 63),
+        Err(AllocateError::AlignmentOverflow)
+    );
+
+    // Reserve every other frame so no run of two exists.
+    for i in (0..64).step_by(2) {
+        a.mark_used(
+            PhysicalMemoryAddress::new(BASE.get() + i * FRAME_BYTES),
+            FRAME_BYTES,
+        );
+    }
+    assert_eq!(a.allocate_contiguous(2), Err(AllocateError::OutOfMemory));
+
+    let messages = [
+        (
+            AllocateError::OutOfMemory,
+            "no free run of frames satisfies the request",
+        ),
+        (AllocateError::ZeroFrames, "zero frames were requested"),
+        (
+            AllocateError::RequestTooLarge,
+            "the request is larger than the frames the allocator manages",
+        ),
+        (
+            AllocateError::AlignmentNotPowerOfTwo,
+            "the alignment is not a power of two",
+        ),
+        (
+            AllocateError::AlignmentOverflow,
+            "the alignment in bytes overflows",
+        ),
+    ];
+    for (error, expected) in messages {
+        assert_eq!(format!("{error}"), expected);
+    }
+
+    fn assert_traits<T>()
+    where
+        T: core::fmt::Debug + Clone + Copy + PartialEq + Eq + core::error::Error,
+    {
+    }
+    assert_traits::<AllocateError>();
 }
 
 #[test]
@@ -411,13 +548,13 @@ fn free_contiguous_returns_the_whole_run() {
     let mut a = allocator(&mut bits);
 
     let before = a.stats();
-    let first = a.alloc_contiguous(8).unwrap();
+    let first = a.allocate_contiguous(8).unwrap();
     a.free_contiguous(first, 8);
     assert_eq!(a.stats(), before);
     assert_eq!(a.largest_free_run(), 64);
 
     // The freed run is the lowest free frame again, so the next allocation starts there.
-    assert_eq!(a.alloc(), Some(first));
+    assert_eq!(a.allocate(), Some(first));
 }
 
 #[test]
@@ -436,7 +573,7 @@ fn free_contiguous_refuses_a_run_with_a_free_frame() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    let first = a.alloc_contiguous(2).unwrap();
+    let first = a.allocate_contiguous(2).unwrap();
     a.free_contiguous(first, 3);
 }
 
@@ -447,13 +584,13 @@ fn a_refused_free_contiguous_frees_no_frame() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    let first = a.alloc_contiguous(2).unwrap();
+    let first = a.allocate_contiguous(2).unwrap();
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         a.free_contiguous(first, 3);
     }));
     assert!(refused.is_err());
     assert_eq!(a.is_used(first), Some(true));
-    assert_eq!(a.stats().used_frames, 2);
+    assert_eq!(a.stats().used_frames(), 2);
 }
 
 #[test]
@@ -462,7 +599,7 @@ fn free_contiguous_refuses_a_run_past_the_end() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
 
-    let first = a.alloc_contiguous(64).unwrap();
+    let first = a.allocate_contiguous(64).unwrap();
     a.free_contiguous(first, 65);
 }
 
@@ -521,7 +658,7 @@ fn the_base_frame_and_the_empty_range_are_exact() {
     );
 
     // And an allocated frame answers true, so Some(false) above is not a stuck constant.
-    let f = a.alloc().unwrap();
+    let f = a.allocate().unwrap();
     assert_eq!(a.is_used(f), Some(true));
 }
 
@@ -573,11 +710,12 @@ fn the_longest_free_run_is_not_the_free_count() {
     );
     assert_eq!(a.stats().free_frames(), 63);
     assert_eq!(a.largest_free_run(), 32);
-    assert!(
-        a.alloc_contiguous(33).is_none(),
+    assert_eq!(
+        a.allocate_contiguous(33),
+        Err(AllocateError::OutOfMemory),
         "63 frames are free and the longest run is 32: a 33-frame request must fail"
     );
-    assert!(a.alloc_contiguous(32).is_some(), "a 32-frame run is there");
+    assert!(a.allocate_contiguous(32).is_ok(), "a 32-frame run is there");
 
     // Nothing free at all: a run of zero, and never a panic on an empty bitmap.
     let mut bits = [0u8; 8];
@@ -614,16 +752,23 @@ fn a_span_that_ends_mid_frame_is_covered_but_not_whole() {
 fn an_unaligned_physical_address_is_refused_without_a_panic() {
     assert_eq!(
         PageFrame::try_aligned(BASE),
-        Some(PageFrame::from_physical_address(BASE))
+        Ok(PageFrame::from_physical_address(BASE))
     );
-    assert_eq!(
-        PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)),
-        None
-    );
-    assert_eq!(
-        PageFrame::try_aligned(PhysicalMemoryAddress::new(u64::MAX)),
-        None
-    );
+    assert!(PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)).is_err());
+    assert!(PageFrame::try_aligned(PhysicalMemoryAddress::new(u64::MAX)).is_err());
+}
+
+#[test]
+fn the_physical_address_error_reports_and_satisfies_its_traits() {
+    fn assert_traits<T>()
+    where
+        T: core::fmt::Debug + Clone + Copy + PartialEq + Eq + core::error::Error,
+    {
+    }
+    assert_traits::<page_frames::PhysicalAddressError>();
+
+    let err = PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)).unwrap_err();
+    assert_eq!(format!("{err}"), "address is not frame-aligned");
 }
 
 #[test]
@@ -641,9 +786,9 @@ fn a_frame_can_key_a_set() {
 fn a_contiguous_run_leaves_the_next_alloc_a_free_frame() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);
-    let first = a.alloc().unwrap();
-    let run = a.alloc_contiguous(4).unwrap();
-    let next = a.alloc().unwrap();
+    let first = a.allocate().unwrap();
+    let run = a.allocate_contiguous(4).unwrap();
+    let next = a.allocate().unwrap();
     assert_eq!(first.physical_address(), BASE);
     assert_eq!(
         run.physical_address(),

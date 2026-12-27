@@ -16,7 +16,7 @@ Region: 1 src/lib.rs PageFrame::containing sha256:93e50af8e67e3c41846953944d2a07
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -94,7 +94,7 @@
+@@ -113,7 +113,7 @@
      #[must_use]
      pub const fn containing(physical_address: PhysicalMemoryAddress) -> Self {
          PageFrame(PhysicalMemoryAddress::new(

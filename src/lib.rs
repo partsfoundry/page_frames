@@ -31,6 +31,21 @@ const _: () = assert!(usize::BITS >= 64, "page_frames needs a 64-bit usize");
 /// Name: ratified 2026-11-20. This name is settled.
 pub const FRAME_BYTES: u64 = 4096;
 
+/// The address is not frame-aligned, returned by [`PageFrame::try_aligned`].
+///
+/// Name: ratified 2026-12-27 (UTC). This name is settled.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysicalAddressError {}
+
+impl core::fmt::Display for PhysicalAddressError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("address is not frame-aligned")
+    }
+}
+
+impl core::error::Error for PhysicalAddressError {}
+
 /// A physical address, guaranteed frame-aligned.
 ///
 /// It adds alignment to [`PhysicalMemoryAddress`], whose kind keeps physical and virtual
@@ -76,16 +91,21 @@ impl PageFrame {
         PageFrame(physical_address)
     }
 
-    /// The frame at `physical_address`, or `None` when it is not frame-aligned: the fallible form
-    /// of [`from_physical_address`](Self::from_physical_address), for a caller that holds an address it has not checked.
+    /// The frame at `physical_address`, or [`PhysicalAddressError`] when it is not frame-aligned:
+    /// the fallible form of [`from_physical_address`](Self::from_physical_address), for a caller
+    /// that holds an address it has not checked.
+    ///
+    /// # Errors
+    /// Returns [`PhysicalAddressError`] when `physical_address` is not frame-aligned.
     ///
     /// Name: ratified 2026-11-20. This name is settled.
-    #[must_use]
-    pub const fn try_aligned(physical_address: PhysicalMemoryAddress) -> Option<Self> {
+    pub const fn try_aligned(
+        physical_address: PhysicalMemoryAddress,
+    ) -> Result<Self, PhysicalAddressError> {
         if physical_address.get().is_multiple_of(FRAME_BYTES) {
-            Some(PageFrame(physical_address))
+            Ok(PageFrame(physical_address))
         } else {
-            None
+            Err(PhysicalAddressError {})
         }
     }
 
@@ -106,16 +126,32 @@ impl PageFrame {
     }
 }
 
-/// A snapshot of an allocator's occupancy, from [`PageFrameAllocator::stats`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A snapshot of an allocator's occupancy, from [`PageFrameAllocator::stats`]. The counts are
+/// private and read through [`frames`](Self::frames), [`used_frames`](Self::used_frames) and
+/// [`free_frames`](Self::free_frames).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Stats {
-    /// Frames the allocator tracks in total.
-    pub frames: usize,
-    /// Frames currently marked used.
-    pub used_frames: usize,
+    frames: usize,
+    used_frames: usize,
 }
 
 impl Stats {
+    /// Frames the allocator tracks in total.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    #[must_use]
+    pub const fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// Frames currently marked used.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    #[must_use]
+    pub const fn used_frames(&self) -> usize {
+        self.used_frames
+    }
+
     /// Frames currently available: `frames - used_frames`.
     ///
     /// Name: ratified 2026-11-20. This name is settled.
@@ -124,6 +160,49 @@ impl Stats {
         self.frames - self.used_frames
     }
 }
+
+/// A refused contiguous allocation, returned by [`PageFrameAllocator::allocate_contiguous`] and
+/// [`PageFrameAllocator::allocate_contiguous_aligned`].
+///
+/// Name: ratified 2026-12-27 (UTC). This name is settled.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllocateError {
+    /// No free run of frames satisfies the request.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    OutOfMemory,
+    /// Zero frames were requested.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    ZeroFrames,
+    /// The request is larger than the frames the allocator manages.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    RequestTooLarge,
+    /// The alignment is not a power of two.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    AlignmentNotPowerOfTwo,
+    /// The alignment in bytes overflows.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    AlignmentOverflow,
+}
+
+impl core::fmt::Display for AllocateError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str(match self {
+            Self::OutOfMemory => "no free run of frames satisfies the request",
+            Self::ZeroFrames => "zero frames were requested",
+            Self::RequestTooLarge => "the request is larger than the frames the allocator manages",
+            Self::AlignmentNotPowerOfTwo => "the alignment is not a power of two",
+            Self::AlignmentOverflow => "the alignment in bytes overflows",
+        })
+    }
+}
+
+impl core::error::Error for AllocateError {}
 
 /// One bit per frame. `1` means used.
 ///
@@ -153,7 +232,7 @@ impl Stats {
 /// allocator.mark_used(BASE, 4 * FRAME_BYTES);                   // ... but the first four hold the kernel
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
 ///
-/// let f = allocator.alloc().expect("60 frames are free");
+/// let f = allocator.allocate().expect("60 frames are free");
 /// assert!(f.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES, "never hands back the kernel's own frames");
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 5);
 ///
@@ -172,10 +251,22 @@ pub struct PageFrameAllocator<'a> {
     hint: usize,
 }
 
+impl core::fmt::Debug for PageFrameAllocator<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("PageFrameAllocator")
+            .field("base", &self.base)
+            .field("total", &self.total)
+            .field("used", &self.used)
+            .field("hint", &self.hint)
+            .finish()
+    }
+}
+
 impl<'a> PageFrameAllocator<'a> {
     /// Bytes of bitmap needed to track `frames` frames.
     ///
-    /// Name: provisional. The name may still change.
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use]
     pub const fn bitmap_size_bytes(frames: usize) -> usize {
         frames.div_ceil(8)
@@ -239,7 +330,7 @@ impl<'a> PageFrameAllocator<'a> {
         }
     }
 
-    /// Mark every frame **wholly inside** `[start, start+bytes)` as free.
+    /// Mark every frame **wholly inside** `[start, start+size_bytes)` as free.
     ///
     /// The start rounds **up** and the end **down**, the opposite of
     /// [`mark_used`](Self::mark_used): a frame only partly inside the region also holds bytes the
@@ -247,8 +338,8 @@ impl<'a> PageFrameAllocator<'a> {
     /// nothing. Under-freeing wastes at most 4 KiB at each end of a region. Frames outside what
     /// the allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
     /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
-    pub fn mark_free(&mut self, start: PhysicalMemoryAddress, bytes: u64) {
-        for i in self.whole_frames_in(start, bytes) {
+    pub fn mark_free(&mut self, start: PhysicalMemoryAddress, size_bytes: u64) {
+        for i in self.whole_frames_in(start, size_bytes) {
             if self.is_index_used(i) {
                 self.set(i, false);
                 self.used -= 1;
@@ -257,7 +348,7 @@ impl<'a> PageFrameAllocator<'a> {
         self.hint = 0;
     }
 
-    /// Mark every frame **touched by** `[start, start+bytes)` as used.
+    /// Mark every frame **touched by** `[start, start+size_bytes)` as used.
     ///
     /// The start rounds **down** and the end **up**, the opposite of
     /// [`mark_free`](Self::mark_free): a region ending mid-frame (a kernel image ending at
@@ -265,8 +356,8 @@ impl<'a> PageFrameAllocator<'a> {
     /// kernel. Over-reserving wastes at most 4 KiB at each end of a region. Frames outside what the
     /// allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
     /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
-    pub fn mark_used(&mut self, start: PhysicalMemoryAddress, bytes: u64) {
-        for i in self.page_frame_range(start, bytes) {
+    pub fn mark_used(&mut self, start: PhysicalMemoryAddress, size_bytes: u64) {
+        for i in self.page_frame_range(start, size_bytes) {
             if !self.is_index_used(i) {
                 self.set(i, true);
                 self.used += 1;
@@ -275,8 +366,10 @@ impl<'a> PageFrameAllocator<'a> {
     }
 
     /// Allocate one frame.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use = "a dropped frame stays marked used and is leaked"]
-    pub fn alloc(&mut self) -> Option<PageFrame> {
+    pub fn allocate(&mut self) -> Option<PageFrame> {
         let i = (self.hint..self.total)
             .chain(0..self.hint)
             .find(|&i| !self.is_index_used(i))?;
@@ -294,16 +387,26 @@ impl<'a> PageFrameAllocator<'a> {
     /// buffer, so a virtio ring needs its frames genuinely adjacent.
     ///
     /// The scan is O(total) and dumb. It is called rarely and never in a hot path. The scan hint
-    /// that [`alloc`](Self::alloc) advances stays where it was: the hint is only a place to start
-    /// looking, and the next `alloc` skips over the run's now-used frames and still answers a free
+    /// that [`allocate`](Self::allocate) advances stays where it was: the hint is only a place to start
+    /// looking, and the next `allocate` skips over the run's now-used frames and still answers a free
     /// frame.
     ///
-    /// The run has no alignment beyond one frame; [`alloc_contiguous_aligned`](Self::alloc_contiguous_aligned)
+    /// The run has no alignment beyond one frame; [`allocate_contiguous_aligned`](Self::allocate_contiguous_aligned)
     /// is the call for hardware that needs more.
+    ///
+    /// # Errors
+    /// Returns [`AllocateError::ZeroFrames`] when `count` is zero,
+    /// [`AllocateError::RequestTooLarge`] when `count` is greater than the frames the allocator
+    /// manages, and [`AllocateError::OutOfMemory`] when no free run of `count` frames exists.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use = "a dropped run stays marked used and is leaked"]
-    pub fn alloc_contiguous(&mut self, count: usize) -> Option<PageFrame> {
-        if count == 0 || count > self.total {
-            return None;
+    pub fn allocate_contiguous(&mut self, count: usize) -> Result<PageFrame, AllocateError> {
+        if count == 0 {
+            return Err(AllocateError::ZeroFrames);
+        }
+        if count > self.total {
+            return Err(AllocateError::RequestTooLarge);
         }
 
         let mut run_start = 0;
@@ -322,39 +425,54 @@ impl<'a> PageFrameAllocator<'a> {
                     self.set(j, true);
                 }
                 self.used += count;
-                return Some(self.frame_at(run_start));
+                return Ok(self.frame_at(run_start));
             }
         }
 
-        None
+        Err(AllocateError::OutOfMemory)
     }
 
     /// Allocate `count` **physically contiguous** frames whose first frame's physical address is a
-    /// multiple of `align_frames` frames, and return the first. `None` when `align_frames` is not a
-    /// power of two, when `count` is zero, or when no free run that long starts on such an address.
+    /// multiple of `align_frames` frames, and return the first.
     ///
     /// For hardware whose table base register drops the low address bits: a Generic Interrupt
     /// Controller version 3 (`GICv3`) redistributor's `GICR_PENDBASER` keeps bits 51:16, so its pending table starts on a 64 KiB
     /// boundary, sixteen frames. The alignment is of the physical address, not of the frame's
     /// index, since the allocator's own base need not be aligned. The scan is O(total), as
-    /// [`alloc_contiguous`](Self::alloc_contiguous)'s is, and leaves the hint where it was for
+    /// [`allocate_contiguous`](Self::allocate_contiguous)'s is, and leaves the hint where it was for
     /// the same reason.
     ///
     /// The Kani proof covers an eight-frame allocator at the fixed base `0x4000_1000`, for every
     /// bitmap, every count and alignments of 1, 2, 4 and 8 frames; the sixteen-frame `GICv3`
     /// pending table above is outside it.
     ///
-    /// Name: provisional. The name may still change.
+    /// # Errors
+    /// Returns [`AllocateError::ZeroFrames`] when `count` is zero,
+    /// [`AllocateError::RequestTooLarge`] when `count` is greater than the frames the allocator
+    /// manages, [`AllocateError::AlignmentNotPowerOfTwo`] when `align_frames` is not a power of two,
+    /// [`AllocateError::AlignmentOverflow`] when the alignment in bytes overflows, and
+    /// [`AllocateError::OutOfMemory`] when no free run of `count` frames starts on the alignment
+    /// (`OutOfMemory` also covers a span with no run that starts on the alignment).
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use = "a dropped run stays marked used and is leaked"]
-    pub fn alloc_contiguous_aligned(
+    pub fn allocate_contiguous_aligned(
         &mut self,
         count: usize,
         align_frames: usize,
-    ) -> Option<PageFrame> {
-        if !align_frames.is_power_of_two() {
-            return None;
+    ) -> Result<PageFrame, AllocateError> {
+        if count == 0 {
+            return Err(AllocateError::ZeroFrames);
         }
-        let align_bytes = (align_frames as u64).checked_mul(FRAME_BYTES)?;
+        if count > self.total {
+            return Err(AllocateError::RequestTooLarge);
+        }
+        if !align_frames.is_power_of_two() {
+            return Err(AllocateError::AlignmentNotPowerOfTwo);
+        }
+        let align_bytes = (align_frames as u64)
+            .checked_mul(FRAME_BYTES)
+            .ok_or(AllocateError::AlignmentOverflow)?;
 
         let mut run_start = 0;
         let mut run = 0;
@@ -378,20 +496,20 @@ impl<'a> PageFrameAllocator<'a> {
                     self.set(j, true);
                 }
                 self.used += count;
-                return Some(self.frame_at(run_start));
+                return Ok(self.frame_at(run_start));
             }
         }
 
-        None
+        Err(AllocateError::OutOfMemory)
     }
 
     /// **The longest run of free frames, in frames.** The number
-    /// [`alloc_contiguous`](Self::alloc_contiguous) can still satisfy, which is not the same
+    /// [`allocate_contiguous`](Self::allocate_contiguous) can still satisfy, which is not the same
     /// question as [`Stats::free_frames`] and is the one that actually fails a boot: a boot can hold
     /// 137 frames free and no run of 128, and the failure then surfaces far from its cause, as a
     /// program that cannot be loaded.
     ///
-    /// Same O(total) scan as `alloc_contiguous` and for the same reason: it is an instrument, called
+    /// Same O(total) scan as `allocate_contiguous` and for the same reason: it is an instrument, called
     /// between tests, never in a hot path.
     #[must_use]
     pub fn largest_free_run(&self) -> usize {
@@ -413,8 +531,8 @@ impl<'a> PageFrameAllocator<'a> {
     /// Return a frame to the pool.
     ///
     /// The allocator owns every frame inside its span. A caller owns a frame only once an
-    /// allocation ([`alloc`](Self::alloc), [`alloc_contiguous`](Self::alloc_contiguous) or
-    /// [`alloc_contiguous_aligned`](Self::alloc_contiguous_aligned)) has returned it, and must
+    /// allocation ([`allocate`](Self::allocate), [`allocate_contiguous`](Self::allocate_contiguous) or
+    /// [`allocate_contiguous_aligned`](Self::allocate_contiguous_aligned)) has returned it, and must
     /// free only frames an allocation returned, once each. The bitmap records one bit per frame,
     /// used or free, and not how a frame became used, so `free` cannot tell an allocated frame
     /// from one [`mark_used`](Self::mark_used) reserved or [`new`](Self::new) left used; freeing
@@ -441,8 +559,8 @@ impl<'a> PageFrameAllocator<'a> {
         self.hint = self.hint.min(i);
     }
 
-    /// Return `count` frames from `first`, a run that [`alloc_contiguous`](Self::alloc_contiguous)
-    /// or [`alloc_contiguous_aligned`](Self::alloc_contiguous_aligned) of the same `count`
+    /// Return `count` frames from `first`, a run that [`allocate_contiguous`](Self::allocate_contiguous)
+    /// or [`allocate_contiguous_aligned`](Self::allocate_contiguous_aligned) of the same `count`
     /// returned. A `count` of zero frees nothing.
     ///
     /// Every frame of the run is checked before any is freed, so a bad call panics with the
@@ -461,8 +579,9 @@ impl<'a> PageFrameAllocator<'a> {
     /// the run reaches past the frames the allocator owns, and when any frame of it is already
     /// free. All are the same kernel bugs [`free`](Self::free) refuses.
     ///
-    /// Name: provisional. The name may still change. The partner of `alloc_contiguous`, as `free`
-    /// is of `alloc`.
+    /// The partner of `allocate_contiguous`, as `free` is of `allocate`.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
     pub fn free_contiguous(&mut self, first: PageFrame, count: usize) {
         if count == 0 {
             return;
@@ -579,7 +698,7 @@ impl<'a> PageFrameAllocator<'a> {
 ///
 /// The allocator is the bottom of the memory hierarchy, so its correctness is the floor everything
 /// above it stands on. The flagship property is the one address-space isolation ultimately rests on:
-/// **`alloc` never hands the same physical frame out twice.** Because these harnesses live inside the
+/// **`allocate` never hands the same physical frame out twice.** Because these harnesses live inside the
 /// crate, they build a small allocator over a *symbolic* bitmap directly, rather than through `new`
 /// (which fills the bitmap all-used).
 #[cfg(kani)]
@@ -637,7 +756,7 @@ mod verification {
 
     /// Falsification: replayable `falsifications/verification.two_allocations_are_distinct.patch`
     /// **Two allocations are never the same frame.** Over any bitmap state, if two back-to-back
-    /// `alloc`s both succeed they return distinct physical frames. This is the property the whole
+    /// `allocate` calls both succeed they return distinct physical frames. This is the property the whole
     /// isolation story rests on: the allocator cannot hand one physical page to two owners.
     #[kani::proof]
     #[kani::unwind(9)]
@@ -650,8 +769,8 @@ mod verification {
             used: 0,
             hint: 0,
         };
-        let a = allocator.alloc();
-        let b = allocator.alloc();
+        let a = allocator.allocate();
+        let b = allocator.allocate();
         if let (Some(first), Some(other)) = (a, b) {
             assert_ne!(first.physical_address(), other.physical_address());
         }
@@ -694,7 +813,7 @@ mod verification {
     }
 
     /// Falsification: replayable `falsifications/verification.an_allocated_frame_is_aligned_and_in_range.patch`
-    /// **An allocated frame is aligned and in range.** Whatever the bitmap holds, a frame `alloc`
+    /// **An allocated frame is aligned and in range.** Whatever the bitmap holds, a frame `allocate`
     /// returns is frame-aligned and lies within `[base, base + total * FRAME_BYTES)`.
     #[kani::proof]
     #[kani::unwind(9)]
@@ -708,7 +827,7 @@ mod verification {
             used: 0,
             hint: 0,
         };
-        if let Some(f) = allocator.alloc() {
+        if let Some(f) = allocator.allocate() {
             assert!(f.physical_address().get().is_multiple_of(FRAME_BYTES));
             assert!(f.physical_address().get() >= base);
             assert!(f.physical_address().get() < base + 8 * FRAME_BYTES);
@@ -751,7 +870,7 @@ mod verification {
 
     /// Falsification: replayable `falsifications/verification.the_used_count_is_the_number_of_set_bits.patch`
     /// **The `used` counter is the number of set bits, after any one operation.** From any bitmap
-    /// whose counter agrees, `mark_free`, `mark_used`, `alloc`, `alloc_contiguous` or `free` of a
+    /// whose counter agrees, `mark_free`, `mark_used`, `allocate`, `allocate_contiguous` or `free` of a
     /// used frame leaves the counter equal to the popcount, which is what `Stats::free_frames` reports.
     #[kani::proof]
     #[kani::unwind(9)]
@@ -770,10 +889,10 @@ mod verification {
             0 => allocator.mark_free(PhysicalMemoryAddress::new(kani::any()), kani::any()),
             1 => allocator.mark_used(PhysicalMemoryAddress::new(kani::any()), kani::any()),
             2 => {
-                let _ = allocator.alloc();
+                let _ = allocator.allocate();
             }
             3 => {
-                let _ = allocator.alloc_contiguous(kani::any());
+                let _ = allocator.allocate_contiguous(kani::any());
             }
             _ => {
                 let i: usize = kani::any();
@@ -788,7 +907,7 @@ mod verification {
     }
 
     /// Falsification: replayable `falsifications/verification.a_contiguous_run_was_free_and_is_now_used.patch`
-    /// **A successful `alloc_contiguous` returns a run that was all free and is now all used.**
+    /// **A successful `allocate_contiguous` returns a run that was all free and is now all used.**
     /// For every bitmap and every count, the `count` frames from the one returned were each free
     /// before the call and are each used after it.
     #[kani::proof]
@@ -804,7 +923,7 @@ mod verification {
             hint: 0,
         };
         let count: usize = kani::any();
-        if let Some(first) = allocator.alloc_contiguous(count) {
+        if let Ok(first) = allocator.allocate_contiguous(count) {
             let first = (first.physical_address().get() / FRAME_BYTES) as usize;
             assert!(count >= 1 && first + count <= 8);
             for j in first..first + count {
@@ -818,7 +937,7 @@ mod verification {
     }
 
     /// Falsification: replayable `falsifications/verification.an_aligned_run_is_aligned_was_free_and_is_now_used.patch`
-    /// **A successful `alloc_contiguous_aligned` returns an aligned run that was all free and is
+    /// **A successful `allocate_contiguous_aligned` returns an aligned run that was all free and is
     /// now all used.** For every eight-frame bitmap, every count and alignments of 1, 2, 4 and 8
     /// frames (`kani::assume(shift <= 3)`), over the fixed base `0x4000_1000`, one frame past an
     /// aligned boundary (so a frame's index and its address disagree), the first frame's physical
@@ -842,7 +961,7 @@ mod verification {
         let shift: u32 = kani::any();
         kani::assume(shift <= 3);
         let align_frames = 1usize << shift;
-        if let Some(first) = allocator.alloc_contiguous_aligned(count, align_frames) {
+        if let Ok(first) = allocator.allocate_contiguous_aligned(count, align_frames) {
             assert!(
                 first
                     .physical_address()

@@ -19,8 +19,37 @@ fn everything_starts_used() {
 
     // Memory is guilty until proven innocent. If this ever defaults to free, the
     // allocator will happily hand out the MMIO hole where the UART lives.
-    assert_eq!(a.stats().used_frames, 64);
+    assert_eq!(a.stats().used_frames(), 64);
     assert_eq!(a.stats().free_frames(), 0);
+}
+
+#[test]
+fn stats_accessors_agree_with_free_frames() {
+    let mut bits = [0u8; 8];
+    let mut a = allocator(&mut bits);
+
+    let before = a.stats();
+    assert_eq!(before.frames(), 64);
+    assert_eq!(before.used_frames(), 0);
+    assert_eq!(before.free_frames(), 64);
+    assert_eq!(before.frames(), before.used_frames() + before.free_frames());
+
+    let f = a.alloc().unwrap();
+    let allocated = a.stats();
+    assert_eq!(allocated.frames(), 64);
+    assert_eq!(allocated.used_frames(), 1);
+    assert_eq!(allocated.free_frames(), 63);
+    assert_eq!(
+        allocated.frames(),
+        allocated.used_frames() + allocated.free_frames()
+    );
+
+    a.free(f);
+    let freed = a.stats();
+    assert_eq!(freed.frames(), 64);
+    assert_eq!(freed.used_frames(), 0);
+    assert_eq!(freed.free_frames(), 64);
+    assert_eq!(freed.frames(), freed.used_frames() + freed.free_frames());
 }
 
 #[test]
@@ -63,10 +92,10 @@ fn free_returns_a_frame_to_the_pool() {
     let mut a = allocator(&mut bits);
 
     let f = a.alloc().unwrap();
-    assert_eq!(a.stats().used_frames, 1);
+    assert_eq!(a.stats().used_frames(), 1);
 
     a.free(f);
-    assert_eq!(a.stats().used_frames, 0);
+    assert_eq!(a.stats().used_frames(), 0);
 
     assert_eq!(a.alloc(), Some(f), "should reuse the frame we just freed");
 }
@@ -107,7 +136,7 @@ fn mark_used_claims_partially_covered_frames() {
     a.mark_used(BASE, FRAME_BYTES + 1);
 
     assert_eq!(
-        a.stats().used_frames,
+        a.stats().used_frames(),
         2,
         "must claim BOTH frames, not just the full one"
     );
@@ -138,7 +167,7 @@ fn mark_used_of_an_unaligned_start_claims_the_frame_it_starts_in() {
         FRAME_BYTES,
     );
 
-    assert_eq!(a.stats().used_frames, 2, "must claim frames 2 and 3");
+    assert_eq!(a.stats().used_frames(), 2, "must claim frames 2 and 3");
 }
 
 #[test]
@@ -156,7 +185,7 @@ fn mark_used_is_idempotent() {
     // The kernel image, the DTB, and the bitmap can overlap. Reserving a frame twice
     // must not corrupt the used count, or the allocator's accounting drifts and the
     // "free memory" number in the banner becomes a lie.
-    assert_eq!(a.stats().used_frames, 4);
+    assert_eq!(a.stats().used_frames(), 4);
 }
 
 #[test]
@@ -172,7 +201,7 @@ fn regions_outside_our_range_are_ignored() {
         FRAME_BYTES,
     ); // above our top
 
-    assert_eq!(a.stats().used_frames, 0);
+    assert_eq!(a.stats().used_frames(), 0);
 }
 
 // --- mark_free rounds inward, the mirror of mark_used ---
@@ -274,7 +303,7 @@ fn alloc_contiguous_returns_adjacent_frames() {
     let mut a = allocator(&mut bits);
 
     let first = a.alloc_contiguous(4).unwrap();
-    assert_eq!(a.stats().used_frames, 4);
+    assert_eq!(a.stats().used_frames(), 4);
 
     for i in 0..4u64 {
         let f = PageFrame::from_physical_address(PhysicalMemoryAddress::new(
@@ -351,7 +380,7 @@ fn alloc_contiguous_aligned_starts_on_the_boundary() {
         first.physical_address(),
         PhysicalMemoryAddress::new(BASE.get() + 16 * FRAME_BYTES)
     );
-    assert_eq!(a.stats().used_frames, 2);
+    assert_eq!(a.stats().used_frames(), 2);
     // Exactly the run is taken: both its frames, and neither neighbor.
     for (index, used) in [(14, false), (15, true), (16, true), (17, false)] {
         assert_eq!(
@@ -399,7 +428,7 @@ fn alloc_contiguous_aligned_refuses_what_it_cannot_place() {
         None,
         "alignment in bytes overflows"
     );
-    assert_eq!(a.stats().used_frames, 0, "a refusal takes nothing");
+    assert_eq!(a.stats().used_frames(), 0, "a refusal takes nothing");
     // 64 frames hold exactly one aligned run of 64, and no second one.
     assert!(a.alloc_contiguous_aligned(64, 64).is_some());
     assert_eq!(a.alloc_contiguous_aligned(1, 1), None);
@@ -453,7 +482,7 @@ fn a_refused_free_contiguous_frees_no_frame() {
     }));
     assert!(refused.is_err());
     assert_eq!(a.is_used(first), Some(true));
-    assert_eq!(a.stats().used_frames, 2);
+    assert_eq!(a.stats().used_frames(), 2);
 }
 
 #[test]

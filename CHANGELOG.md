@@ -5,6 +5,9 @@ sentence beside it.
 
 ## Unreleased
 
+- The fields of `Stats` are private, behind `frames` and `used_frames` accessors. `free_frames`
+  stays, and a caller can no longer build a snapshot whose `free_frames` underflows.
+
 ## 0.1.0-pre.1 (2026-12-26)
 
 - First version.

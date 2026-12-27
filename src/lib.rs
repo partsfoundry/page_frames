@@ -106,16 +106,32 @@ impl PageFrame {
     }
 }
 
-/// A snapshot of an allocator's occupancy, from [`PageFrameAllocator::stats`].
+/// A snapshot of an allocator's occupancy, from [`PageFrameAllocator::stats`]. The counts are
+/// private and read through [`frames`](Self::frames), [`used_frames`](Self::used_frames) and
+/// [`free_frames`](Self::free_frames).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
-    /// Frames the allocator tracks in total.
-    pub frames: usize,
-    /// Frames currently marked used.
-    pub used_frames: usize,
+    frames: usize,
+    used_frames: usize,
 }
 
 impl Stats {
+    /// Frames the allocator tracks in total.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    #[must_use]
+    pub const fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// Frames currently marked used.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    #[must_use]
+    pub const fn used_frames(&self) -> usize {
+        self.used_frames
+    }
+
     /// Frames currently available: `frames - used_frames`.
     ///
     /// Name: ratified 2026-11-20. This name is settled.

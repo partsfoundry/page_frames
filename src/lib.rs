@@ -161,6 +161,49 @@ impl Stats {
     }
 }
 
+/// A refused contiguous allocation, returned by [`PageFrameAllocator::alloc_contiguous`] and
+/// [`PageFrameAllocator::alloc_contiguous_aligned`].
+///
+/// Name: ratified 2026-12-27 (UTC). This name is settled.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllocateError {
+    /// No free run of frames satisfies the request.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    OutOfMemory,
+    /// Zero frames were requested.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    ZeroFrames,
+    /// The request is larger than the frames the allocator manages.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    RequestTooLarge,
+    /// The alignment is not a power of two.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    AlignmentNotPowerOfTwo,
+    /// The alignment in bytes overflows.
+    ///
+    /// Name: ratified 2026-12-27 (UTC). This name is settled.
+    AlignmentOverflow,
+}
+
+impl core::fmt::Display for AllocateError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str(match self {
+            Self::OutOfMemory => "no free run of frames satisfies the request",
+            Self::ZeroFrames => "zero frames were requested",
+            Self::RequestTooLarge => "the request is larger than the frames the allocator manages",
+            Self::AlignmentNotPowerOfTwo => "the alignment is not a power of two",
+            Self::AlignmentOverflow => "the alignment in bytes overflows",
+        })
+    }
+}
+
+impl core::error::Error for AllocateError {}
+
 /// One bit per frame. `1` means used.
 ///
 /// **Everything starts used**: a frame becomes allocatable after [`mark_free`](Self::mark_free)
@@ -336,10 +379,18 @@ impl<'a> PageFrameAllocator<'a> {
     ///
     /// The run has no alignment beyond one frame; [`alloc_contiguous_aligned`](Self::alloc_contiguous_aligned)
     /// is the call for hardware that needs more.
+    ///
+    /// # Errors
+    /// Returns [`AllocateError::ZeroFrames`] when `count` is zero,
+    /// [`AllocateError::RequestTooLarge`] when `count` is greater than the frames the allocator
+    /// manages, and [`AllocateError::OutOfMemory`] when no free run of `count` frames exists.
     #[must_use = "a dropped run stays marked used and is leaked"]
-    pub fn alloc_contiguous(&mut self, count: usize) -> Option<PageFrame> {
-        if count == 0 || count > self.total {
-            return None;
+    pub fn alloc_contiguous(&mut self, count: usize) -> Result<PageFrame, AllocateError> {
+        if count == 0 {
+            return Err(AllocateError::ZeroFrames);
+        }
+        if count > self.total {
+            return Err(AllocateError::RequestTooLarge);
         }
 
         let mut run_start = 0;
@@ -358,16 +409,15 @@ impl<'a> PageFrameAllocator<'a> {
                     self.set(j, true);
                 }
                 self.used += count;
-                return Some(self.frame_at(run_start));
+                return Ok(self.frame_at(run_start));
             }
         }
 
-        None
+        Err(AllocateError::OutOfMemory)
     }
 
     /// Allocate `count` **physically contiguous** frames whose first frame's physical address is a
-    /// multiple of `align_frames` frames, and return the first. `None` when `align_frames` is not a
-    /// power of two, when `count` is zero, or when no free run that long starts on such an address.
+    /// multiple of `align_frames` frames, and return the first.
     ///
     /// For hardware whose table base register drops the low address bits: a Generic Interrupt
     /// Controller version 3 (`GICv3`) redistributor's `GICR_PENDBASER` keeps bits 51:16, so its pending table starts on a 64 KiB
@@ -380,17 +430,33 @@ impl<'a> PageFrameAllocator<'a> {
     /// bitmap, every count and alignments of 1, 2, 4 and 8 frames; the sixteen-frame `GICv3`
     /// pending table above is outside it.
     ///
+    /// # Errors
+    /// Returns [`AllocateError::ZeroFrames`] when `count` is zero,
+    /// [`AllocateError::RequestTooLarge`] when `count` is greater than the frames the allocator
+    /// manages, [`AllocateError::AlignmentNotPowerOfTwo`] when `align_frames` is not a power of two,
+    /// [`AllocateError::AlignmentOverflow`] when the alignment in bytes overflows, and
+    /// [`AllocateError::OutOfMemory`] when no free run of `count` frames starts on the alignment
+    /// (`OutOfMemory` also covers a span with no run that starts on the alignment).
+    ///
     /// Name: provisional. The name may still change.
     #[must_use = "a dropped run stays marked used and is leaked"]
     pub fn alloc_contiguous_aligned(
         &mut self,
         count: usize,
         align_frames: usize,
-    ) -> Option<PageFrame> {
-        if !align_frames.is_power_of_two() {
-            return None;
+    ) -> Result<PageFrame, AllocateError> {
+        if count == 0 {
+            return Err(AllocateError::ZeroFrames);
         }
-        let align_bytes = (align_frames as u64).checked_mul(FRAME_BYTES)?;
+        if count > self.total {
+            return Err(AllocateError::RequestTooLarge);
+        }
+        if !align_frames.is_power_of_two() {
+            return Err(AllocateError::AlignmentNotPowerOfTwo);
+        }
+        let align_bytes = (align_frames as u64)
+            .checked_mul(FRAME_BYTES)
+            .ok_or(AllocateError::AlignmentOverflow)?;
 
         let mut run_start = 0;
         let mut run = 0;
@@ -414,11 +480,11 @@ impl<'a> PageFrameAllocator<'a> {
                     self.set(j, true);
                 }
                 self.used += count;
-                return Some(self.frame_at(run_start));
+                return Ok(self.frame_at(run_start));
             }
         }
 
-        None
+        Err(AllocateError::OutOfMemory)
     }
 
     /// **The longest run of free frames, in frames.** The number
@@ -840,7 +906,7 @@ mod verification {
             hint: 0,
         };
         let count: usize = kani::any();
-        if let Some(first) = allocator.alloc_contiguous(count) {
+        if let Ok(first) = allocator.alloc_contiguous(count) {
             let first = (first.physical_address().get() / FRAME_BYTES) as usize;
             assert!(count >= 1 && first + count <= 8);
             for j in first..first + count {
@@ -878,7 +944,7 @@ mod verification {
         let shift: u32 = kani::any();
         kani::assume(shift <= 3);
         let align_frames = 1usize << shift;
-        if let Some(first) = allocator.alloc_contiguous_aligned(count, align_frames) {
+        if let Ok(first) = allocator.alloc_contiguous_aligned(count, align_frames) {
             assert!(
                 first
                     .physical_address()

@@ -31,6 +31,21 @@ const _: () = assert!(usize::BITS >= 64, "page_frames needs a 64-bit usize");
 /// Name: ratified 2026-11-20. This name is settled.
 pub const FRAME_BYTES: u64 = 4096;
 
+/// The address is not frame-aligned, returned by [`PageFrame::try_aligned`].
+///
+/// Name: ratified 2026-12-27 (UTC). This name is settled.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysicalAddressError {}
+
+impl core::fmt::Display for PhysicalAddressError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("address is not frame-aligned")
+    }
+}
+
+impl core::error::Error for PhysicalAddressError {}
+
 /// A physical address, guaranteed frame-aligned.
 ///
 /// It adds alignment to [`PhysicalMemoryAddress`], whose kind keeps physical and virtual
@@ -76,16 +91,21 @@ impl PageFrame {
         PageFrame(physical_address)
     }
 
-    /// The frame at `physical_address`, or `None` when it is not frame-aligned: the fallible form
-    /// of [`from_physical_address`](Self::from_physical_address), for a caller that holds an address it has not checked.
+    /// The frame at `physical_address`, or [`PhysicalAddressError`] when it is not frame-aligned:
+    /// the fallible form of [`from_physical_address`](Self::from_physical_address), for a caller
+    /// that holds an address it has not checked.
+    ///
+    /// # Errors
+    /// Returns [`PhysicalAddressError`] when `physical_address` is not frame-aligned.
     ///
     /// Name: ratified 2026-11-20. This name is settled.
-    #[must_use]
-    pub const fn try_aligned(physical_address: PhysicalMemoryAddress) -> Option<Self> {
+    pub const fn try_aligned(
+        physical_address: PhysicalMemoryAddress,
+    ) -> Result<Self, PhysicalAddressError> {
         if physical_address.get().is_multiple_of(FRAME_BYTES) {
-            Some(PageFrame(physical_address))
+            Ok(PageFrame(physical_address))
         } else {
-            None
+            Err(PhysicalAddressError {})
         }
     }
 

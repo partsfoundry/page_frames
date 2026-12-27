@@ -643,16 +643,23 @@ fn a_span_that_ends_mid_frame_is_covered_but_not_whole() {
 fn an_unaligned_physical_address_is_refused_without_a_panic() {
     assert_eq!(
         PageFrame::try_aligned(BASE),
-        Some(PageFrame::from_physical_address(BASE))
+        Ok(PageFrame::from_physical_address(BASE))
     );
-    assert_eq!(
-        PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)),
-        None
-    );
-    assert_eq!(
-        PageFrame::try_aligned(PhysicalMemoryAddress::new(u64::MAX)),
-        None
-    );
+    assert!(PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)).is_err());
+    assert!(PageFrame::try_aligned(PhysicalMemoryAddress::new(u64::MAX)).is_err());
+}
+
+#[test]
+fn the_physical_address_error_reports_and_satisfies_its_traits() {
+    fn assert_traits<T>()
+    where
+        T: core::fmt::Debug + Clone + Copy + PartialEq + Eq + core::error::Error,
+    {
+    }
+    assert_traits::<page_frames::PhysicalAddressError>();
+
+    let err = PageFrame::try_aligned(PhysicalMemoryAddress::new(BASE.get() + 1)).unwrap_err();
+    assert_eq!(format!("{err}"), "address is not frame-aligned");
 }
 
 #[test]

@@ -13,7 +13,7 @@ Region: 1 src/lib.rs PageFrameAllocator::allocate_contiguous_aligned sha256:0117
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -483,7 +483,7 @@
+@@ -486,7 +486,7 @@
                  continue;
              }
              if run == 0 {

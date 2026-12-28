@@ -297,12 +297,15 @@ impl<'a> PageFrameAllocator<'a> {
     /// for: the kernel image, the device tree, and the bitmap itself.
     ///
     /// # Panics
-    /// If `bitmap` is too small, or `base` is not frame-aligned.
+    /// If `base` is not frame-aligned, if the span's last frame is past `u64::MAX`
+    /// (`base + total * FRAME_BYTES` exceeds `2^64`), or if `bitmap` is too small.
     pub fn new(base: PhysicalMemoryAddress, total: usize, bitmap: &'a mut [u8]) -> Self {
         assert!(
             base.get().is_multiple_of(FRAME_BYTES),
             "base must be frame-aligned"
         );
+        let span_end = u128::from(base.get()) + (total as u128) * u128::from(FRAME_BYTES);
+        assert!(span_end <= 1u128 << 64, "last frame is past u64::MAX");
         assert!(
             bitmap.len() >= Self::bitmap_size_bytes(total),
             "bitmap too small: {} bytes for {} frames",
@@ -636,18 +639,18 @@ impl<'a> PageFrameAllocator<'a> {
     /// [`mark_free`](Self::mark_free). `base` is frame-aligned, so rounding an offset from it
     /// rounds the address.
     fn whole_frames_in(&self, start: PhysicalMemoryAddress, bytes: u64) -> core::ops::Range<usize> {
-        let base = self.base.get();
+        let base = u128::from(self.base.get());
         let start = start.get();
-        let end = start.saturating_add(bytes);
+        let end = u128::from(start) + u128::from(bytes);
         if end <= base {
             return 0..0;
         }
 
-        let first = start.max(base) - base;
+        let first = u128::from(start).max(base) - base;
         let last = end - base;
 
-        let lo = first.div_ceil(FRAME_BYTES);
-        let hi = (last / FRAME_BYTES).min(self.total as u64);
+        let lo = first.div_ceil(u128::from(FRAME_BYTES));
+        let hi = (last / u128::from(FRAME_BYTES)).min(self.total as u128);
 
         if lo >= hi {
             0..0
@@ -664,17 +667,20 @@ impl<'a> PageFrameAllocator<'a> {
         start: PhysicalMemoryAddress,
         bytes: u64,
     ) -> core::ops::Range<usize> {
-        let base = self.base.get();
+        let base = u128::from(self.base.get());
         let start = start.get();
-        if bytes == 0 || start.saturating_add(bytes) <= base {
+        let end = u128::from(start) + u128::from(bytes);
+        if bytes == 0 || end <= base {
             return 0..0;
         }
 
-        let first = start.max(base) - base;
-        let last = (start.saturating_add(bytes)).saturating_sub(base);
+        let first = u128::from(start).max(base) - base;
+        let last = end - base;
 
-        let lo = (first / FRAME_BYTES) as usize;
-        let hi = (last.div_ceil(FRAME_BYTES) as usize).min(self.total);
+        let lo = (first / u128::from(FRAME_BYTES)) as usize;
+        let hi = last
+            .div_ceil(u128::from(FRAME_BYTES))
+            .min(self.total as u128) as usize;
 
         if lo >= hi { 0..0 } else { lo..hi }
     }
@@ -866,6 +872,32 @@ mod verification {
         let end = u128::from(start) + u128::from(bytes);
         let touched = bytes > 0 && frame_start < end && frame_end > u128::from(start);
         assert_eq!(allocator.is_index_used(i), touched);
+    }
+
+    /// Falsification: replayable `falsifications/verification.the_top_frame_is_freed_and_claimed.patch`
+    /// **The top frame of the 64-bit address space is freed and claimed.** Over the last two
+    /// frames, `mark_free` of the whole span frees both, and `mark_used` of the last frame claims
+    /// it. The range ends are compared in `u128`, so a span ending at `2^64` keeps its last frame.
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn the_top_frame_is_freed_and_claimed() {
+        let base = 0xFFFF_FFFF_FFFF_E000u64;
+        let top = PhysicalMemoryAddress::new(0xFFFF_FFFF_FFFF_F000);
+        let mut bitmap = [0xffu8; 1]; // two frames, all used
+        let mut allocator = PageFrameAllocator {
+            bitmap: &mut bitmap,
+            base: PhysicalMemoryAddress::new(base),
+            total: 2,
+            used: 2,
+            hint: 0,
+        };
+        allocator.mark_free(PhysicalMemoryAddress::new(base), 2 * FRAME_BYTES);
+        assert!(!allocator.is_index_used(0));
+        assert!(!allocator.is_index_used(1));
+        allocator.mark_used(top, FRAME_BYTES);
+        assert!(!allocator.is_index_used(0));
+        assert!(allocator.is_index_used(1));
+        assert_eq!(allocator.used, 1);
     }
 
     /// Falsification: replayable `falsifications/verification.the_used_count_is_the_number_of_set_bits.patch`

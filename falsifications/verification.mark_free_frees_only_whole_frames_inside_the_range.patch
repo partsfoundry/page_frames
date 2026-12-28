@@ -14,7 +14,7 @@ Region: 1 src/lib.rs PageFrameAllocator::mark_free sha256:a9c48c682b674175805c64
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -339,7 +339,7 @@
+@@ -342,7 +342,7 @@
      /// the allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
      /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
      pub fn mark_free(&mut self, start: PhysicalMemoryAddress, size_bytes: u64) {

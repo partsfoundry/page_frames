@@ -783,6 +783,34 @@ fn a_frame_can_key_a_set() {
 }
 
 #[test]
+fn mark_free_and_mark_used_keep_the_top_frame() {
+    let base = PhysicalMemoryAddress::new(0xFFFF_FFFF_FFFF_E000);
+    let top = PageFrame::from_physical_address(PhysicalMemoryAddress::new(0xFFFF_FFFF_FFFF_F000));
+    let mut bits = [0u8; 1];
+    let mut a = PageFrameAllocator::new(base, 2, &mut bits);
+
+    a.mark_free(base, 2 * FRAME_BYTES);
+    assert_eq!(a.stats().free_frames(), 2);
+    assert_eq!(a.is_used(top), Some(false));
+
+    a.mark_used(top.physical_address(), FRAME_BYTES);
+    assert_eq!(a.stats().used_frames(), 1);
+    assert_eq!(a.is_used(top), Some(true));
+    assert_eq!(
+        a.is_used(PageFrame::from_physical_address(base)),
+        Some(false)
+    );
+}
+
+#[test]
+#[should_panic(expected = "last frame is past u64::MAX")]
+fn new_refuses_a_span_that_runs_past_the_address_space() {
+    let base = PhysicalMemoryAddress::new(0xFFFF_FFFF_FFFF_E000);
+    let mut bits = [0u8; 1];
+    let _ = PageFrameAllocator::new(base, 3, &mut bits);
+}
+
+#[test]
 fn a_contiguous_run_leaves_the_next_alloc_a_free_frame() {
     let mut bits = [0u8; 8];
     let mut a = allocator(&mut bits);

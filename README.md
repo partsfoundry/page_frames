@@ -49,20 +49,24 @@ use page_frames::{FRAME_BYTES, PageFrameAllocator};
 
 const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 const TOTAL: usize = 64; // 64 frames of address space
-let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
-let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
-assert_eq!(allocator.stats().free_frames(), 0); // nothing is free until someone says so
 
-allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES); // all of it is real RAM
-allocator.mark_used(BASE, 4 * FRAME_BYTES); // the first four frames hold the kernel image
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
+    let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
+    assert_eq!(allocator.stats().free_frames(), 0); // nothing is free until someone says so
 
-let frame = allocator.allocate().expect("60 frames are free");
-assert!(frame.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES);
-allocator.free(frame);
+    allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES); // all of it is real RAM
+    allocator.mark_used(BASE, 4 * FRAME_BYTES); // the first four frames hold the kernel image
 
-let run = allocator.allocate_contiguous(8).expect("a run of 8 is free");
-allocator.free_contiguous(run, 8);
-assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
+    let frame = allocator.allocate().ok_or("60 frames are free")?;
+    assert!(frame.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES);
+    allocator.free(frame);
+
+    let run = allocator.allocate_contiguous(8)?;
+    allocator.free_contiguous(run, 8);
+    assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
+    Ok(())
+}
 ```
 
 ## What is proven

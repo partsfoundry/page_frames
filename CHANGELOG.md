@@ -5,6 +5,9 @@ sentence beside it.
 
 ## Unreleased
 
+- The crate page, every public method and constant, `Stats`, the error types and the README carry
+  examples; the README's examples run as doctests, and examples that return `Option` or `Result`
+  use `?`.
 - `mark_free` and `mark_used` compute the range end in `u128`, so a span ending at `2^64` keeps its
   last frame, and `PageFrameAllocator::new` panics when the span's last frame is past `u64::MAX`.
 - The fields of `Stats` are private, behind `frames` and `used_frames` accessors. `free_frames`

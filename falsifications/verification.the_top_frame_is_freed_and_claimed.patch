@@ -12,7 +12,7 @@ Region: 1 src/lib.rs PageFrameAllocator::whole_frames_in sha256:d67cc27077a68e0f
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -641,7 +641,7 @@
+@@ -984,7 +984,7 @@
      fn whole_frames_in(&self, start: PhysicalMemoryAddress, bytes: u64) -> core::ops::Range<usize> {
          let base = u128::from(self.base.get());
          let start = start.get();

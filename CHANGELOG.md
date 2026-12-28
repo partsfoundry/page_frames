@@ -5,6 +5,8 @@ sentence beside it.
 
 ## Unreleased
 
+- `Cargo.toml` carries an `include` list, so the package ships only the source, the tests, the
+  falsification patches, the README, the changelog and the two license texts.
 - The crate page, every public method and constant, `Stats`, the error types and the README carry
   examples; the README's examples run as doctests, and examples that return `Option` or `Result`
   use `?`.

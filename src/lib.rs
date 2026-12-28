@@ -15,11 +15,36 @@
 //! [`PageFrameAllocator::free`] and [`PageFrameAllocator::free_contiguous`] check only that a
 //! frame or run lies inside the span and is marked used, so a caller must free only frames an
 //! allocation returned.
+//!
+//! # Examples
+//!
+//! ```
+//! use memory_address_kinds::PhysicalMemoryAddress;
+//! use page_frames::{FRAME_BYTES, PageFrameAllocator};
+//! # fn main() { assert!(run().is_some()) }
+//! # fn run() -> Option<()> {
+//! let base = PhysicalMemoryAddress::new(0x4000_0000);
+//! let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(8)];
+//! let mut allocator = PageFrameAllocator::new(base, 8, &mut bitmap);
+//! allocator.mark_free(base, 8 * FRAME_BYTES);
+//! allocator.mark_used(base, FRAME_BYTES);
+//! let frame = allocator.allocate()?;
+//! assert_eq!(allocator.stats().free_frames(), 6);
+//! allocator.free(frame);
+//! assert_eq!(allocator.stats().free_frames(), 7);
+//! # Some(())
+//! # }
+//! ```
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 use memory_address_kinds::PhysicalMemoryAddress;
+
+/// Runs the README's examples as doc tests, so the README cannot drift from the code.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
 
 // The casts between `u64` and `usize` below (a frame count, a bitmap index) are exact only where
 // `usize` holds 64 bits; a narrower target would truncate them silently.
@@ -28,10 +53,33 @@ const _: () = assert!(usize::BITS >= 64, "page_frames needs a 64-bit usize");
 /// 4 KiB. The unit the memory management unit (MMU) translates in, so it is the unit we
 /// allocate in.
 ///
+/// # Examples
+///
+/// ```
+/// use page_frames::FRAME_BYTES;
+///
+/// assert_eq!(FRAME_BYTES, 4096);
+/// ```
+///
 /// Name: ratified 2026-11-20. This name is settled.
 pub const FRAME_BYTES: u64 = 4096;
 
 /// The address is not frame-aligned, returned by [`PageFrame::try_aligned`].
+///
+/// # Examples
+///
+/// [`PageFrame::try_aligned`] returns it for an address that is not frame-aligned:
+///
+/// ```
+/// use memory_address_kinds::PhysicalMemoryAddress;
+/// use page_frames::PageFrame;
+///
+/// let error = match PageFrame::try_aligned(PhysicalMemoryAddress::new(1)) {
+///     Err(error) => error,
+///     Ok(_) => unreachable!("1 is not frame-aligned"),
+/// };
+/// assert_eq!(format!("{error}"), "address is not frame-aligned");
+/// ```
 ///
 /// Name: ratified 2026-12-27 (UTC). This name is settled.
 #[non_exhaustive]
@@ -78,6 +126,16 @@ impl PageFrame {
     /// frame, used or free, and not whether an allocation returned the frame, so a caller
     /// must free only frames an allocation returned.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrame;
+    ///
+    /// let frame = PageFrame::from_physical_address(PhysicalMemoryAddress::new(0x4000_1000));
+    /// assert_eq!(frame.physical_address(), PhysicalMemoryAddress::new(0x4000_1000));
+    /// ```
+    ///
     /// # Panics
     /// If `physical_address` is not frame-aligned.
     ///
@@ -98,6 +156,20 @@ impl PageFrame {
     /// # Errors
     /// Returns [`PhysicalAddressError`] when `physical_address` is not frame-aligned.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrame;
+    ///
+    /// fn main() -> Result<(), Box<dyn core::error::Error>> {
+    ///     let frame = PageFrame::try_aligned(PhysicalMemoryAddress::new(0x4000_1000))?;
+    ///     assert_eq!(frame.physical_address(), PhysicalMemoryAddress::new(0x4000_1000));
+    ///     assert!(PageFrame::try_aligned(PhysicalMemoryAddress::new(0x4000_0001)).is_err());
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
     /// Name: ratified 2026-11-20. This name is settled.
     pub const fn try_aligned(
         physical_address: PhysicalMemoryAddress,
@@ -110,6 +182,16 @@ impl PageFrame {
     }
 
     /// The frame containing `physical_address`, rounding down.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrame;
+    ///
+    /// let frame = PageFrame::containing(PhysicalMemoryAddress::new(0x4000_0FFF));
+    /// assert_eq!(frame.physical_address(), PhysicalMemoryAddress::new(0x4000_0000));
+    /// ```
     #[must_use]
     pub const fn containing(physical_address: PhysicalMemoryAddress) -> Self {
         PageFrame(PhysicalMemoryAddress::new(
@@ -118,6 +200,16 @@ impl PageFrame {
     }
 
     /// The physical address of this frame's first byte.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrame;
+    ///
+    /// let frame = PageFrame::from_physical_address(PhysicalMemoryAddress::new(0x4000_1000));
+    /// assert_eq!(frame.physical_address().get(), 0x4000_1000);
+    /// ```
     ///
     /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
@@ -129,6 +221,20 @@ impl PageFrame {
 /// A snapshot of an allocator's occupancy, from [`PageFrameAllocator::stats`]. The counts are
 /// private and read through [`frames`](Self::frames), [`used_frames`](Self::used_frames) and
 /// [`free_frames`](Self::free_frames).
+///
+/// # Examples
+///
+/// ```
+/// use memory_address_kinds::PhysicalMemoryAddress;
+/// use page_frames::PageFrameAllocator;
+///
+/// let mut bitmap = [0u8; 1];
+/// let allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+/// let stats = allocator.stats();
+/// assert_eq!(stats.frames(), 8);
+/// assert_eq!(stats.used_frames(), 8);
+/// assert_eq!(stats.free_frames(), 0);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Stats {
     frames: usize,
@@ -138,6 +244,17 @@ pub struct Stats {
 impl Stats {
     /// Frames the allocator tracks in total.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrameAllocator;
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// assert_eq!(allocator.stats().frames(), 8);
+    /// ```
+    ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use]
     pub const fn frames(&self) -> usize {
@@ -146,6 +263,17 @@ impl Stats {
 
     /// Frames currently marked used.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrameAllocator;
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// assert_eq!(allocator.stats().used_frames(), 8);
+    /// ```
+    ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use]
     pub const fn used_frames(&self) -> usize {
@@ -153,6 +281,18 @@ impl Stats {
     }
 
     /// Frames currently available: `frames - used_frames`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    /// assert_eq!(allocator.stats().free_frames(), 8);
+    /// ```
     ///
     /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
@@ -163,6 +303,18 @@ impl Stats {
 
 /// A refused contiguous allocation, returned by [`PageFrameAllocator::allocate_contiguous`] and
 /// [`PageFrameAllocator::allocate_contiguous_aligned`].
+///
+/// # Examples
+///
+/// ```
+/// use memory_address_kinds::PhysicalMemoryAddress;
+/// use page_frames::{AllocateError, PageFrameAllocator};
+///
+/// let mut bitmap = [0u8; 1];
+/// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+/// assert_eq!(allocator.allocate_contiguous(2), Err(AllocateError::OutOfMemory));
+/// assert_eq!(allocator.allocate_contiguous(0), Err(AllocateError::ZeroFrames));
+/// ```
 ///
 /// Name: ratified 2026-12-27 (UTC). This name is settled.
 #[non_exhaustive]
@@ -219,6 +371,8 @@ impl core::error::Error for AllocateError {}
 /// ```
 /// use memory_address_kinds::PhysicalMemoryAddress;
 /// use page_frames::{PageFrameAllocator, PageFrame, FRAME_BYTES};
+/// # fn main() { assert!(run().is_some()) }
+/// # fn run() -> Option<()> {
 ///
 /// const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 /// const TOTAL: usize = 64;                      // 64 frames of address space
@@ -232,12 +386,14 @@ impl core::error::Error for AllocateError {}
 /// allocator.mark_used(BASE, 4 * FRAME_BYTES);                   // ... but the first four hold the kernel
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
 ///
-/// let f = allocator.allocate().expect("60 frames are free");
+/// let f = allocator.allocate()?;
 /// assert!(f.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES, "never hands back the kernel's own frames");
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 5);
 ///
 /// allocator.free(f);
 /// assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
+/// # Some(())
+/// # }
 /// ```
 pub struct PageFrameAllocator<'a> {
     bitmap: &'a mut [u8],
@@ -266,6 +422,16 @@ impl core::fmt::Debug for PageFrameAllocator<'_> {
 impl<'a> PageFrameAllocator<'a> {
     /// Bytes of bitmap needed to track `frames` frames.
     ///
+    /// # Examples
+    ///
+    /// Nine frames need two bytes:
+    ///
+    /// ```
+    /// use page_frames::PageFrameAllocator;
+    ///
+    /// assert_eq!(PageFrameAllocator::bitmap_size_bytes(9), 2);
+    /// ```
+    ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use]
     pub const fn bitmap_size_bytes(frames: usize) -> usize {
@@ -275,6 +441,14 @@ impl<'a> PageFrameAllocator<'a> {
     /// How many **whole** frames fit in `span_size_bytes`, truncating a partial frame at the end. For
     /// the frames a span must reach, partial ones included, use
     /// [`page_frames_covering`](Self::page_frames_covering).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// assert_eq!(PageFrameAllocator::page_frames_in(FRAME_BYTES + 1), 1);
+    /// ```
     #[must_use]
     pub const fn page_frames_in(span_size_bytes: u64) -> usize {
         (span_size_bytes / FRAME_BYTES) as usize
@@ -282,6 +456,14 @@ impl<'a> PageFrameAllocator<'a> {
 
     /// How many frames `span_size_bytes` touch, rounding a partial frame at the end up: the count a
     /// bitmap must track to reach the end of the span.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// assert_eq!(PageFrameAllocator::page_frames_covering(FRAME_BYTES + 1), 2);
+    /// ```
     ///
     /// Name: ratified 2026-11-20. This name is settled.
     #[must_use]
@@ -296,13 +478,28 @@ impl<'a> PageFrameAllocator<'a> {
     /// [`mark_used`](Self::mark_used) for everything inside it that is already spoken
     /// for: the kernel image, the device tree, and the bitmap itself.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrameAllocator;
+    ///
+    /// let base = PhysicalMemoryAddress::new(0x4000_0000);
+    /// let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(8)];
+    /// let allocator = PageFrameAllocator::new(base, 8, &mut bitmap);
+    /// assert_eq!(allocator.stats().used_frames(), 8);
+    /// ```
+    ///
     /// # Panics
-    /// If `bitmap` is too small, or `base` is not frame-aligned.
+    /// If `base` is not frame-aligned, if the span's last frame is past `u64::MAX`
+    /// (`base + total * FRAME_BYTES` exceeds `2^64`), or if `bitmap` is too small.
     pub fn new(base: PhysicalMemoryAddress, total: usize, bitmap: &'a mut [u8]) -> Self {
         assert!(
             base.get().is_multiple_of(FRAME_BYTES),
             "base must be frame-aligned"
         );
+        let span_end = u128::from(base.get()) + (total as u128) * u128::from(FRAME_BYTES);
+        assert!(span_end <= 1u128 << 64, "last frame is past u64::MAX");
         assert!(
             bitmap.len() >= Self::bitmap_size_bytes(total),
             "bitmap too small: {} bytes for {} frames",
@@ -322,6 +519,18 @@ impl<'a> PageFrameAllocator<'a> {
     }
 
     /// The allocator's current occupancy.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::PageFrameAllocator;
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// let stats = allocator.stats();
+    /// assert_eq!(stats.frames(), 8);
+    /// ```
     #[must_use]
     pub fn stats(&self) -> Stats {
         Stats {
@@ -338,6 +547,18 @@ impl<'a> PageFrameAllocator<'a> {
     /// nothing. Under-freeing wastes at most 4 KiB at each end of a region. Frames outside what
     /// the allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
     /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    /// assert_eq!(allocator.stats().free_frames(), 8);
+    /// ```
     pub fn mark_free(&mut self, start: PhysicalMemoryAddress, size_bytes: u64) {
         for i in self.whole_frames_in(start, size_bytes) {
             if self.is_index_used(i) {
@@ -356,6 +577,19 @@ impl<'a> PageFrameAllocator<'a> {
     /// kernel. Over-reserving wastes at most 4 KiB at each end of a region. Frames outside what the
     /// allocator manages are ignored. Usable memory rounds in and reserved memory rounds out,
     /// so a mistake at the edge of a region wastes a frame and never hands out a held one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    /// allocator.mark_used(PhysicalMemoryAddress::new(0), 1);
+    /// assert_eq!(allocator.stats().used_frames(), 1);
+    /// ```
     pub fn mark_used(&mut self, start: PhysicalMemoryAddress, size_bytes: u64) {
         for i in self.page_frame_range(start, size_bytes) {
             if !self.is_index_used(i) {
@@ -366,6 +600,23 @@ impl<'a> PageFrameAllocator<'a> {
     }
 
     /// Allocate one frame.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    /// # fn main() { assert!(run().is_some()) }
+    /// # fn run() -> Option<()> {
+    /// let mut bitmap = [0u8; 1];
+    /// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    /// let frame = allocator.allocate()?;
+    /// assert_eq!(frame.physical_address(), PhysicalMemoryAddress::new(0));
+    /// assert_eq!(allocator.stats().used_frames(), 1);
+    /// # Some(())
+    /// # }
+    /// ```
     ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use = "a dropped frame stays marked used and is leaked"]
@@ -398,6 +649,22 @@ impl<'a> PageFrameAllocator<'a> {
     /// Returns [`AllocateError::ZeroFrames`] when `count` is zero,
     /// [`AllocateError::RequestTooLarge`] when `count` is greater than the frames the allocator
     /// manages, and [`AllocateError::OutOfMemory`] when no free run of `count` frames exists.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// fn main() -> Result<(), Box<dyn core::error::Error>> {
+    ///     let mut bitmap = [0u8; 1];
+    ///     let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    ///     allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    ///     let run = allocator.allocate_contiguous(4)?;
+    ///     assert_eq!(run.physical_address(), PhysicalMemoryAddress::new(0));
+    ///     Ok(())
+    /// }
+    /// ```
     ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use = "a dropped run stays marked used and is leaked"]
@@ -453,6 +720,22 @@ impl<'a> PageFrameAllocator<'a> {
     /// [`AllocateError::AlignmentOverflow`] when the alignment in bytes overflows, and
     /// [`AllocateError::OutOfMemory`] when no free run of `count` frames starts on the alignment
     /// (`OutOfMemory` also covers a span with no run that starts on the alignment).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// fn main() -> Result<(), Box<dyn core::error::Error>> {
+    ///     let mut bitmap = [0u8; 1];
+    ///     let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    ///     allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    ///     let run = allocator.allocate_contiguous_aligned(2, 2)?;
+    ///     assert_eq!(run.physical_address(), PhysicalMemoryAddress::new(0));
+    ///     Ok(())
+    /// }
+    /// ```
     ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     #[must_use = "a dropped run stays marked used and is leaked"]
@@ -511,6 +794,18 @@ impl<'a> PageFrameAllocator<'a> {
     ///
     /// Same O(total) scan as `allocate_contiguous` and for the same reason: it is an instrument, called
     /// between tests, never in a hot path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// let mut bitmap = [0u8; 1];
+    /// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    /// assert_eq!(allocator.largest_free_run(), 8);
+    /// ```
     #[must_use]
     pub fn largest_free_run(&self) -> usize {
         let mut best = 0;
@@ -546,6 +841,23 @@ impl<'a> PageFrameAllocator<'a> {
     /// that is already free (a double free). Both are kernel bugs, and a kernel that keeps
     /// running after one is a kernel that corrupts memory somewhere far away and blames innocent
     /// code. Fail loudly and immediately.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    /// # fn main() { assert!(run().is_some()) }
+    /// # fn run() -> Option<()> {
+    /// let mut bitmap = [0u8; 1];
+    /// let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    /// let frame = allocator.allocate()?;
+    /// allocator.free(frame);
+    /// assert_eq!(allocator.stats().free_frames(), 8);
+    /// # Some(())
+    /// # }
+    /// ```
     pub fn free(&mut self, frame: PageFrame) {
         let i = self.index_of(frame).expect("freeing a frame we do not own");
         assert!(
@@ -581,6 +893,23 @@ impl<'a> PageFrameAllocator<'a> {
     ///
     /// The partner of `allocate_contiguous`, as `free` is of `allocate`.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator};
+    ///
+    /// fn main() -> Result<(), Box<dyn core::error::Error>> {
+    ///     let mut bitmap = [0u8; 1];
+    ///     let mut allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    ///     allocator.mark_free(PhysicalMemoryAddress::new(0), 8 * FRAME_BYTES);
+    ///     let run = allocator.allocate_contiguous(4)?;
+    ///     allocator.free_contiguous(run, 4);
+    ///     assert_eq!(allocator.stats().free_frames(), 8);
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
     /// Name: ratified 2026-12-27 (UTC). This name is settled.
     pub fn free_contiguous(&mut self, first: PageFrame, count: usize) {
         if count == 0 {
@@ -608,6 +937,23 @@ impl<'a> PageFrameAllocator<'a> {
     /// Is this frame marked used? `None` for a frame outside the allocator's span. A used frame is
     /// one an allocation returned, one [`mark_used`](Self::mark_used) reserved or one
     /// [`new`](Self::new) left used. Test-support, and useful in assertions.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use memory_address_kinds::PhysicalMemoryAddress;
+    /// use page_frames::{FRAME_BYTES, PageFrameAllocator, PageFrame};
+    /// # fn main() { assert!(run().is_some()) }
+    /// # fn run() -> Option<()> {
+    /// let mut bitmap = [0u8; 1];
+    /// let allocator = PageFrameAllocator::new(PhysicalMemoryAddress::new(0), 8, &mut bitmap);
+    /// let inside = PageFrame::from_physical_address(PhysicalMemoryAddress::new(0));
+    /// assert!(allocator.is_used(inside)?);
+    /// let outside = PageFrame::from_physical_address(PhysicalMemoryAddress::new(8 * FRAME_BYTES));
+    /// assert_eq!(allocator.is_used(outside), None);
+    /// # Some(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn is_used(&self, frame: PageFrame) -> Option<bool> {
         Some(self.is_index_used(self.index_of(frame)?))
@@ -636,18 +982,18 @@ impl<'a> PageFrameAllocator<'a> {
     /// [`mark_free`](Self::mark_free). `base` is frame-aligned, so rounding an offset from it
     /// rounds the address.
     fn whole_frames_in(&self, start: PhysicalMemoryAddress, bytes: u64) -> core::ops::Range<usize> {
-        let base = self.base.get();
+        let base = u128::from(self.base.get());
         let start = start.get();
-        let end = start.saturating_add(bytes);
+        let end = u128::from(start) + u128::from(bytes);
         if end <= base {
             return 0..0;
         }
 
-        let first = start.max(base) - base;
+        let first = u128::from(start).max(base) - base;
         let last = end - base;
 
-        let lo = first.div_ceil(FRAME_BYTES);
-        let hi = (last / FRAME_BYTES).min(self.total as u64);
+        let lo = first.div_ceil(u128::from(FRAME_BYTES));
+        let hi = (last / u128::from(FRAME_BYTES)).min(self.total as u128);
 
         if lo >= hi {
             0..0
@@ -664,17 +1010,20 @@ impl<'a> PageFrameAllocator<'a> {
         start: PhysicalMemoryAddress,
         bytes: u64,
     ) -> core::ops::Range<usize> {
-        let base = self.base.get();
+        let base = u128::from(self.base.get());
         let start = start.get();
-        if bytes == 0 || start.saturating_add(bytes) <= base {
+        let end = u128::from(start) + u128::from(bytes);
+        if bytes == 0 || end <= base {
             return 0..0;
         }
 
-        let first = start.max(base) - base;
-        let last = (start.saturating_add(bytes)).saturating_sub(base);
+        let first = u128::from(start).max(base) - base;
+        let last = end - base;
 
-        let lo = (first / FRAME_BYTES) as usize;
-        let hi = (last.div_ceil(FRAME_BYTES) as usize).min(self.total);
+        let lo = (first / u128::from(FRAME_BYTES)) as usize;
+        let hi = last
+            .div_ceil(u128::from(FRAME_BYTES))
+            .min(self.total as u128) as usize;
 
         if lo >= hi { 0..0 } else { lo..hi }
     }
@@ -866,6 +1215,32 @@ mod verification {
         let end = u128::from(start) + u128::from(bytes);
         let touched = bytes > 0 && frame_start < end && frame_end > u128::from(start);
         assert_eq!(allocator.is_index_used(i), touched);
+    }
+
+    /// Falsification: replayable `falsifications/verification.the_top_frame_is_freed_and_claimed.patch`
+    /// **The top frame of the 64-bit address space is freed and claimed.** Over the last two
+    /// frames, `mark_free` of the whole span frees both, and `mark_used` of the last frame claims
+    /// it. The range ends are compared in `u128`, so a span ending at `2^64` keeps its last frame.
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn the_top_frame_is_freed_and_claimed() {
+        let base = 0xFFFF_FFFF_FFFF_E000u64;
+        let top = PhysicalMemoryAddress::new(0xFFFF_FFFF_FFFF_F000);
+        let mut bitmap = [0xffu8; 1]; // two frames, all used
+        let mut allocator = PageFrameAllocator {
+            bitmap: &mut bitmap,
+            base: PhysicalMemoryAddress::new(base),
+            total: 2,
+            used: 2,
+            hint: 0,
+        };
+        allocator.mark_free(PhysicalMemoryAddress::new(base), 2 * FRAME_BYTES);
+        assert!(!allocator.is_index_used(0));
+        assert!(!allocator.is_index_used(1));
+        allocator.mark_used(top, FRAME_BYTES);
+        assert!(!allocator.is_index_used(0));
+        assert!(allocator.is_index_used(1));
+        assert_eq!(allocator.used, 1);
     }
 
     /// Falsification: replayable `falsifications/verification.the_used_count_is_the_number_of_set_bits.patch`

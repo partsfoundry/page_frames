@@ -49,25 +49,29 @@ use page_frames::{FRAME_BYTES, PageFrameAllocator};
 
 const BASE: PhysicalMemoryAddress = PhysicalMemoryAddress::new(0x4000_0000);
 const TOTAL: usize = 64; // 64 frames of address space
-let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
-let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
-assert_eq!(allocator.stats().free_frames(), 0); // nothing is free until someone says so
 
-allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES); // all of it is real RAM
-allocator.mark_used(BASE, 4 * FRAME_BYTES); // the first four frames hold the kernel image
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut bitmap = [0u8; PageFrameAllocator::bitmap_size_bytes(TOTAL)];
+    let mut allocator = PageFrameAllocator::new(BASE, TOTAL, &mut bitmap);
+    assert_eq!(allocator.stats().free_frames(), 0); // nothing is free until someone says so
 
-let frame = allocator.allocate().expect("60 frames are free");
-assert!(frame.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES);
-allocator.free(frame);
+    allocator.mark_free(BASE, TOTAL as u64 * FRAME_BYTES); // all of it is real RAM
+    allocator.mark_used(BASE, 4 * FRAME_BYTES); // the first four frames hold the kernel image
 
-let run = allocator.allocate_contiguous(8).expect("a run of 8 is free");
-allocator.free_contiguous(run, 8);
-assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
+    let frame = allocator.allocate().ok_or("60 frames are free")?;
+    assert!(frame.physical_address().get() >= BASE.get() + 4 * FRAME_BYTES);
+    allocator.free(frame);
+
+    let run = allocator.allocate_contiguous(8)?;
+    allocator.free_contiguous(run, 8);
+    assert_eq!(allocator.stats().free_frames(), TOTAL - 4);
+    Ok(())
+}
 ```
 
 ## What is proven
 
-Ten Kani harnesses, each over an 8-frame bitmap with arbitrary contents unless its bullet says
+Eleven Kani harnesses, each over an 8-frame bitmap with arbitrary contents unless its bullet says
 otherwise:
 
 - `containing` rounds every address down to an aligned frame that holds it.
@@ -77,6 +81,7 @@ otherwise:
 - Every frame `allocate` returns at base `0x4000_0000` lies on a frame boundary inside the allocator's span.
 - `mark_free` frees only frames wholly inside its range, from an all-used bitmap, for every aligned base, start and length.
 - `mark_used` claims exactly the frames its range touches, from an all-free bitmap, for every aligned base, start and length.
+- Over two frames that end at `2^64`, both used, `mark_free` frees both and `mark_used` then claims the top one.
 - After any one of `mark_free`, `mark_used`, `allocate`, `allocate_contiguous` or `free` at base 0, the
   used count equals the number of set bits.
 - A successful `allocate_contiguous` at base 0 returns a run that was all free and is now all used.
@@ -138,7 +143,7 @@ checker and installs a nightly Rust toolchain through rustup, so it needs networ
 about 500 megabytes of disk under Kani's directory, and about 1.5 gigabytes more for the toolchain
 under rustup's.
 
-`cargo kani` runs all ten harnesses. On a shared build machine it took about two minutes, the first
+`cargo kani` runs all eleven harnesses. On a shared build machine it took about two minutes, the first
 build included, with its largest process at about 600 megabytes. One harness runs alone with its
 full path:
 
@@ -149,8 +154,8 @@ cargo kani --harness verification::two_allocations_are_distinct --exact
 Warnings you may see on a passing run, and that mean nothing, include `use of an unstable
 feature`, `Found the following unsupported constructs`, `aborting path on assume(false)`, checks
 described as unreachable code, and future-compatibility warnings from Kani's toolchain. The last
-line is the answer: `Complete - 10
-successfully verified harnesses, 0 failures, 10 total.`
+line is the answer: `Complete - 11
+successfully verified harnesses, 0 failures, 11 total.`
 
 ### Running one falsification patch
 

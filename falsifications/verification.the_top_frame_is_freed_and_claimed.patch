@@ -1,0 +1,23 @@
+Falsifies `page_frames::verification::the_top_frame_is_freed_and_claimed`.
+
+The defect: `whole_frames_in` saturates the range end in `u64`,
+`start.saturating_add(bytes)` in place of `u128::from(start) + u128::from(bytes)`, so a span
+ending at `2^64` keeps the saturated end `u64::MAX` and loses its last frame.
+
+Expected to fail: the harness's `assert!(!allocator.is_index_used(1))` after `mark_free` of
+the top two frames, where the top frame stays used.
+
+Region: 1 src/lib.rs PageFrameAllocator::whole_frames_in sha256:d67cc27077a68e0fcc84af3215d9d9bf8de569eb1b81f0e831db3c915d1289e0
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -984,7 +984,7 @@
+     fn whole_frames_in(&self, start: PhysicalMemoryAddress, bytes: u64) -> core::ops::Range<usize> {
+         let base = u128::from(self.base.get());
+         let start = start.get();
+-        let end = u128::from(start) + u128::from(bytes);
++        let end = u128::from(start.saturating_add(bytes));
+         if end <= base {
+             return 0..0;
+         }

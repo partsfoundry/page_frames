@@ -11,6 +11,15 @@ documentation = "https://docs.rs/page_frames"
 keywords = ["no-std", "allocator", "page-frame", "bitmap"]
 categories = ["no-std", "no-std::no-alloc", "memory-management"]
 publish = false     # stays false until the release that publishes this crate
+include = [
+    "/src/**",
+    "/tests/**",
+    "/falsifications/**",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+]
 
 # The bottom of a kernel's memory hierarchy: one bit per 4 KiB frame of physical memory, in a
 # bitmap the caller owns. Pure logic with no `unsafe` and one dependency, the address types, so its

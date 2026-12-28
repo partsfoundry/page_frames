@@ -5,6 +5,16 @@ sentence beside it.
 
 ## Unreleased
 
+## 0.1.0-pre.1 (2026-12-28)
+
+- First version.
+- Every physical address is a `memory_address_kinds::PhysicalMemoryAddress` in place of a `u64`,
+  so that a virtual or a device address cannot name a frame. A caller wraps with
+  `PhysicalMemoryAddress::new` and unwraps with `get`. `PageFrame`'s `Debug` output prints the
+  address in hexadecimal. The crate now depends on `memory_address_kinds`.
+- `memory_address_kinds` is pinned by its release tag `v0.1.0-pre.1` in place of a commit. A caller
+  that pins it by `rev` must name the same `tag`, because Cargo reads the two as different sources
+  and the address types do not match.
 - `Cargo.toml` carries an `include` list, so the package ships only the source, the tests, the
   falsification patches, the README, the changelog and the two license texts.
 - The crate page, every public method and constant, `Stats`, the error types and the README carry
@@ -24,17 +34,6 @@ sentence beside it.
   their length `size_bytes`.
 - `Stats` implements `Hash`, and `PageFrameAllocator` implements `Debug` over its base, total,
   used and hint fields.
-
-## 0.1.0-pre.1 (2026-12-26)
-
-- First version.
-- Every physical address is a `memory_address_kinds::PhysicalMemoryAddress` in place of a `u64`,
-  so that a virtual or a device address cannot name a frame. A caller wraps with
-  `PhysicalMemoryAddress::new` and unwraps with `get`. `PageFrame`'s `Debug` output prints the
-  address in hexadecimal. The crate now depends on `memory_address_kinds`.
-- `memory_address_kinds` is pinned by its release tag `v0.1.0-pre.1` in place of a commit. A caller
-  that pins it by `rev` must name the same `tag`, because Cargo reads the two as different sources
-  and the address types do not match.
 
 ## BUGS
 
